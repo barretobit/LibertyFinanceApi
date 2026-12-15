@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using LibertyFinanceApi;
 using LibertyFinanceApi.Auth;
 using LibertyFinanceApi.Database;
 using LibertyFinanceApi.Sessions;
@@ -69,7 +70,13 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-app.MapGet("/", () => Results.Ok(new { name = "LibertyFinance API", status = "ok" }));
+app.MapGet("/", () => Results.Ok(new
+{
+    name = "LibertyFinance API",
+    status = "ok",
+    version = ApiVersion.Version,
+    commit = ApiVersion.Commit,
+}));
 app.MapAuthEndpoints();
 
 app.Run();
