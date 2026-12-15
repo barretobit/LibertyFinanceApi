@@ -483,5 +483,7 @@ $RECYCLE.BIN/
 
 # Production settings hold the real connection string: upload to the server, never commit.
 appsettings.Production.json
+# Web Deploy password saved by deploy.ps1, encrypted for one Windows user. Never commit.
+web-deploy-password.secure
 # The MonsterASP publish profile holds no password, so it is committed.
 !LibertyFinanceApi/Properties/PublishProfiles/MonsterASP.pubxml
