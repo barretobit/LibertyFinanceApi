@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="LibertyFinanceApi/LibertyFinanceApi.csproj" />
+  <Project Path="LibertyFinanceApi.Tests/LibertyFinanceApi.Tests.csproj" />
+</Solution>
