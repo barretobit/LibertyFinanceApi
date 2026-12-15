@@ -1,8 +1,9 @@
 using System.Threading.RateLimiting;
 using LibertyFinanceApi.Auth;
 using LibertyFinanceApi.Database;
+using LibertyFinanceApi.Sessions;
 using LibertyFinanceApi.Users;
-using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -20,30 +21,13 @@ if (builder.Environment.IsDevelopment())
 
 builder.Services.AddSingleton<DatabaseConnectionFactory>();
 builder.Services.AddScoped<UserStore>();
+builder.Services.AddScoped<SessionStore>();
 builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 
+// Requests sign in with a session key in the Authorization header (no cookies).
 builder.Services
-    .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-    .AddCookie(options =>
-    {
-        options.Cookie.Name = "LibertyFinance.Session";
-        options.Cookie.HttpOnly = true;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-        options.Cookie.SameSite = SameSiteMode.Strict;
-        options.ExpireTimeSpan = TimeSpan.FromDays(14);
-        options.SlidingExpiration = true;
-        // An API answers 401 / 403 instead of redirecting to a login page.
-        options.Events.OnRedirectToLogin = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return Task.CompletedTask;
-        };
-        options.Events.OnRedirectToAccessDenied = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            return Task.CompletedTask;
-        };
-    });
+    .AddAuthentication(SessionAuthenticationHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(SessionAuthenticationHandler.SchemeName, null);
 builder.Services.AddAuthorization();
 
 // Register and login: a fixed number of requests per minute per client IP.
@@ -65,13 +49,12 @@ builder.Services.AddRateLimiter(options =>
     });
 });
 
-// Only the listed frontend origins may call the API with the session cookie.
+// Only the listed websites may call the API from a browser.
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithOrigins(allowedOrigins)
     .WithMethods("GET", "POST")
-    .WithHeaders("Content-Type")
-    .AllowCredentials()));
+    .WithHeaders("Content-Type", "Authorization")));
 
 var app = builder.Build();
 

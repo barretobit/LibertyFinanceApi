@@ -48,7 +48,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         }));
     }
 
-    /// <summary>The session cookie is Secure, so the client must talk HTTPS to keep it.</summary>
+    /// <summary>Outside Development the API redirects HTTP to HTTPS, so the client talks HTTPS.</summary>
     public HttpClient CreateSecureClient() =>
         CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 

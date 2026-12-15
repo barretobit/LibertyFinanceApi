@@ -1,7 +1,9 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Dapper;
 using LibertyFinanceApi.Auth;
+using LibertyFinanceApi.Sessions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
@@ -20,21 +22,35 @@ public sealed class AuthEndpointsTests(ApiFactory factory) : IClassFixture<ApiFa
         return new RegisterRequest("Test User", "user" + suffix + "@example.com", "user" + suffix, Password);
     }
 
-    private async Task<(HttpClient Client, RegisterRequest User)> RegisterAsync()
+    private async Task<(string SessionKey, RegisterRequest User)> RegisterAsync()
+    {
+        var user = NewUser();
+        var response = await factory.CreateSecureClient().PostAsJsonAsync("/auth/register", user);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var answer = await response.Content.ReadFromJsonAsync<AuthResponse>();
+        return (answer!.Token, user);
+    }
+
+    private async Task<string> LoginAsync(string login)
+    {
+        var response = await factory.CreateSecureClient().PostAsJsonAsync("/auth/login", new LoginRequest(login, Password));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AuthResponse>())!.Token;
+    }
+
+    private HttpClient ClientWithKey(string sessionKey)
     {
         var client = factory.CreateSecureClient();
-        var user = NewUser();
-        var response = await client.PostAsJsonAsync("/auth/register", user);
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (client, user);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sessionKey);
+        return client;
     }
 
     [Fact]
-    public async Task Register_CreatesUserAndStartsSession()
+    public async Task Register_ReturnsSessionKeyThatSignsIn()
     {
-        var (client, user) = await RegisterAsync();
+        var (sessionKey, user) = await RegisterAsync();
 
-        var me = await client.GetFromJsonAsync<UserResponse>("/auth/me");
+        var me = await ClientWithKey(sessionKey).GetFromJsonAsync<UserResponse>("/auth/me");
 
         Assert.NotNull(me);
         Assert.Equal(user.Username, me.Username);
@@ -54,6 +70,20 @@ public sealed class AuthEndpointsTests(ApiFactory factory) : IClassFixture<ApiFa
         Assert.DoesNotContain(Password, storedHash);
         // "AQAAAA" starts the ASP.NET Core Identity version 3 format: PBKDF2 with a salt.
         Assert.StartsWith("AQAAAA", storedHash);
+    }
+
+    [Fact]
+    public async Task Sessions_StoreOnlyTheKeyHash()
+    {
+        var (sessionKey, user) = await RegisterAsync();
+
+        await using var connection = new SqlConnection(factory.ConnectionString);
+        var storedHashes = (await connection.QueryAsync<byte[]>(
+            "SELECT s.TokenHash FROM dbo.Sessions s JOIN dbo.Users u ON u.Id = s.UserId WHERE u.Username = @Username",
+            new { user.Username })).ToList();
+
+        Assert.Single(storedHashes);
+        Assert.Equal(SessionStore.Hash(sessionKey), storedHashes[0]);
     }
 
     [Fact]
@@ -101,10 +131,8 @@ public sealed class AuthEndpointsTests(ApiFactory factory) : IClassFixture<ApiFa
 
         foreach (var login in new[] { user.Email!, user.Username!, user.Username!.ToUpperInvariant() })
         {
-            var client = factory.CreateSecureClient();
-            var response = await client.PostAsJsonAsync("/auth/login", new LoginRequest(login, Password));
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/auth/me")).StatusCode);
+            var sessionKey = await LoginAsync(login);
+            Assert.Equal(HttpStatusCode.OK, (await ClientWithKey(sessionKey).GetAsync("/auth/me")).StatusCode);
         }
     }
 
@@ -136,7 +164,7 @@ public sealed class AuthEndpointsTests(ApiFactory factory) : IClassFixture<ApiFa
     }
 
     [Fact]
-    public async Task Me_WithoutSessionAnswers401WithoutRedirect()
+    public async Task Me_WithoutKeyAnswers401()
     {
         var response = await factory.CreateSecureClient().GetAsync("/auth/me");
 
@@ -144,14 +172,60 @@ public sealed class AuthEndpointsTests(ApiFactory factory) : IClassFixture<ApiFa
     }
 
     [Fact]
-    public async Task Logout_EndsSession()
+    public async Task Me_WithUnknownKeyAnswers401()
     {
-        var (client, _) = await RegisterAsync();
+        var response = await ClientWithKey(SessionStore.NewKey()).GetAsync("/auth/me");
 
-        var logout = await client.PostAsync("/auth/logout", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Me_WithExpiredKeyAnswers401()
+    {
+        var (sessionKey, _) = await RegisterAsync();
+        await using (var connection = new SqlConnection(factory.ConnectionString))
+            await connection.ExecuteAsync(
+                "UPDATE dbo.Sessions SET ExpiresAt = DATEADD(MINUTE, -1, SYSUTCDATETIME()) WHERE TokenHash = @TokenHash",
+                new { TokenHash = SessionStore.Hash(sessionKey) });
+
+        var response = await ClientWithKey(sessionKey).GetAsync("/auth/me");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_EndsOnlyThatSession()
+    {
+        var (firstKey, user) = await RegisterAsync();
+        var secondKey = await LoginAsync(user.Username!);
+
+        var logout = await ClientWithKey(firstKey).PostAsync("/auth/logout", null);
 
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ClientWithKey(firstKey).GetAsync("/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ClientWithKey(secondKey).GetAsync("/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_WithoutKeyStillAnswers204()
+    {
+        var response = await factory.CreateSecureClient().PostAsync("/auth/logout", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Cors_AllowsGitHubPagesToSendTheSessionKey()
+    {
+        var preflight = new HttpRequestMessage(HttpMethod.Options, "/auth/me");
+        preflight.Headers.Add("Origin", "https://barretobit.github.io");
+        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+        preflight.Headers.Add("Access-Control-Request-Headers", "authorization");
+
+        var response = await factory.CreateSecureClient().SendAsync(preflight);
+
+        Assert.Equal("https://barretobit.github.io", response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Contains("Authorization", response.Headers.GetValues("Access-Control-Allow-Headers").Single(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

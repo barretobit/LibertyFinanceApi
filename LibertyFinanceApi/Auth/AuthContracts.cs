@@ -13,4 +13,7 @@ public sealed record UserResponse(int Id, string Name, string Email, string User
     public static UserResponse From(User user) => new(user.Id, user.Name, user.Email, user.Username);
 }
 
+/// <summary>Answer to register and login: the new session key and the signed-in user.</summary>
+public sealed record AuthResponse(string Token, UserResponse User);
+
 public sealed record ErrorResponse(string Error);
