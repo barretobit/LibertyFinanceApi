@@ -1,0 +1,36 @@
+using LibertyFinanceApi.Data;
+using LibertyFinanceApi.Dtos;
+using LibertyFinanceApi.Filters;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace LibertyFinanceApi.Controllers;
+
+/// <summary>Groups of accounts. Deleting one deletes its accounts with everything in them.</summary>
+[ApiController]
+[Authorize]
+[RequireOwnProfile]
+[Route("profiles/{profileId:int}/portfolios")]
+public sealed class PortfoliosController(PortfolioStore store) : ControllerBase
+{
+    [HttpGet]
+    public async Task<IEnumerable<PortfolioDto>> List(int profileId) => await store.ListAsync(profileId);
+
+    [HttpPost]
+    public async Task<IActionResult> Create(int profileId, PortfolioDto portfolio)
+    {
+        var created = await store.CreateAsync(profileId, portfolio);
+        return created is null ? NotFound() : Created(Request.Path + "/" + created.Id, created);
+    }
+
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> Update(int profileId, int id, PortfolioDto portfolio)
+    {
+        var updated = await store.UpdateAsync(profileId, id, portfolio);
+        return updated is null ? NotFound() : Ok(updated);
+    }
+
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int profileId, int id) =>
+        await store.DeleteAsync(profileId, id) ? NoContent() : NotFound();
+}

@@ -2,8 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Dapper;
-using LibertyFinanceApi.Auth;
-using LibertyFinanceApi.Sessions;
+using LibertyFinanceApi.Data;
+using LibertyFinanceApi.Dtos;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
@@ -11,7 +11,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace LibertyFinanceApi.Tests;
 
-public sealed class AuthEndpointsTests(ApiFactory factory) : IClassFixture<ApiFactory>
+public sealed class AuthControllerTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     private const string Password = "correct horse battery";
 

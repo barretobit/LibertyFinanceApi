@@ -1,6 +1,6 @@
 using Microsoft.Data.SqlClient;
 
-namespace LibertyFinanceApi.Database;
+namespace LibertyFinanceApi.Data;
 
 /// <summary>
 /// Opens connections to the LibertyFinance database. The connection string is read

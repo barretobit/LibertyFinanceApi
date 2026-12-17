@@ -1,9 +1,8 @@
 using System.Threading.RateLimiting;
-using LibertyFinanceApi;
 using LibertyFinanceApi.Auth;
-using LibertyFinanceApi.Database;
-using LibertyFinanceApi.Sessions;
-using LibertyFinanceApi.Users;
+using LibertyFinanceApi.Controllers;
+using LibertyFinanceApi.Data;
+using LibertyFinanceApi.Filters;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 
@@ -20,10 +19,37 @@ if (builder.Environment.IsDevelopment())
         builder.Configuration["ConnectionStrings:" + DatabaseConnectionFactory.ConnectionStringName] = liveConnectionString;
 }
 
+// One clock for every time the API writes (all UTC); the database fills in no time itself.
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<DatabaseConnectionFactory>();
 builder.Services.AddScoped<UserStore>();
 builder.Services.AddScoped<SessionStore>();
+builder.Services.AddScoped<ProfileStore>();
+builder.Services.AddScoped<CustodianStore>();
+builder.Services.AddScoped<PortfolioStore>();
+builder.Services.AddScoped<AccountStore>();
+builder.Services.AddScoped<TransactionStore>();
+builder.Services.AddScoped<AssetStore>();
+builder.Services.AddScoped<AssetHistoryStore>();
+builder.Services.AddScoped<IncomeStore>();
+builder.Services.AddScoped<ExpenseStore>();
+builder.Services.AddScoped<DebtStore>();
+builder.Services.AddScoped<GoalStore>();
 builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
+
+// A request body must have every `required` field, and null only where the type allows it,
+// or the answer is 400. MVC's own implicit [Required] is off: it would refuse empty notes.
+builder.Services
+    .AddControllers(options =>
+    {
+        options.Filters.Add<DatabaseRuleExceptionFilter>();
+        options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;
+    })
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.RespectNullableAnnotations = true;
+        options.JsonSerializerOptions.Converters.Add(new UtcDateTimeConverter());
+    });
 
 // Requests sign in with a session key in the Authorization header (no cookies).
 builder.Services
@@ -35,7 +61,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy(AuthEndpoints.RateLimitPolicy, httpContext =>
+    options.AddPolicy(AuthController.RateLimitPolicy, httpContext =>
     {
         var requestsPerMinute = httpContext.RequestServices
             .GetRequiredService<IConfiguration>()
@@ -54,7 +80,7 @@ builder.Services.AddRateLimiter(options =>
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithOrigins(allowedOrigins)
-    .WithMethods("GET", "POST")
+    .WithMethods("GET", "POST", "PUT", "DELETE")
     .WithHeaders("Content-Type", "Authorization")));
 
 var app = builder.Build();
@@ -70,14 +96,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-app.MapGet("/", () => Results.Ok(new
-{
-    name = "LibertyFinance API",
-    status = "ok",
-    version = ApiVersion.Version,
-    commit = ApiVersion.Commit,
-}));
-app.MapAuthEndpoints();
+app.MapControllers();
 
 app.Run();
 

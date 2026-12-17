@@ -2,19 +2,15 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using Dapper;
-using LibertyFinanceApi.Database;
 
-namespace LibertyFinanceApi.Sessions;
-
-/// <summary>A session that has not expired.</summary>
-public sealed record ActiveSession(int Id, int UserId, DateTime LastUsedAt);
+namespace LibertyFinanceApi.Data;
 
 /// <summary>
 /// Session keys: a random 256-bit key per signed-in device, sent by the website in the
 /// Authorization header. Only the key's SHA-256 hash is stored. A session lasts
 /// <see cref="Lifetime"/> from its last use, and signing out deletes it at once.
 /// </summary>
-public sealed class SessionStore(DatabaseConnectionFactory connectionFactory)
+public sealed class SessionStore(DatabaseConnectionFactory connectionFactory, TimeProvider clock)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
 
@@ -30,38 +26,36 @@ public sealed class SessionStore(DatabaseConnectionFactory connectionFactory)
     public async Task<string> CreateAsync(int userId)
     {
         var key = NewKey();
+        var now = clock.GetUtcNow().UtcDateTime;
         await using var connection = connectionFactory.Create();
         await connection.ExecuteAsync(
             """
-            DELETE FROM dbo.Sessions WHERE UserId = @UserId AND ExpiresAt <= SYSUTCDATETIME();
-            INSERT INTO dbo.Sessions (UserId, TokenHash, ExpiresAt)
-            VALUES (@UserId, @TokenHash, DATEADD(DAY, @LifetimeDays, SYSUTCDATETIME()));
+            DELETE FROM dbo.Sessions WHERE UserId = @UserId AND ExpiresAt <= @Now;
+            INSERT INTO dbo.Sessions (UserId, TokenHash, CreatedAt, LastUsedAt, ExpiresAt)
+            VALUES (@UserId, @TokenHash, @Now, @Now, @ExpiresAt);
             """,
-            new { UserId = userId, TokenHash = Hash(key), LifetimeDays = (int)Lifetime.TotalDays });
+            new { UserId = userId, TokenHash = Hash(key), Now = now, ExpiresAt = now + Lifetime });
         return key;
     }
 
     /// <summary>The session for this key, or null when the key is unknown or expired.</summary>
     public async Task<ActiveSession?> FindActiveAsync(string key)
     {
+        var now = clock.GetUtcNow().UtcDateTime;
         await using var connection = connectionFactory.Create();
         var session = await connection.QuerySingleOrDefaultAsync<ActiveSession>(
             """
             SELECT Id, UserId, LastUsedAt
             FROM dbo.Sessions
-            WHERE TokenHash = @TokenHash AND ExpiresAt > SYSUTCDATETIME()
+            WHERE TokenHash = @TokenHash AND ExpiresAt > @Now
             """,
-            new { TokenHash = Hash(key) });
+            new { TokenHash = Hash(key), Now = now });
 
-        if (session is not null && session.LastUsedAt < DateTime.UtcNow - RenewAfter)
+        if (session is not null && session.LastUsedAt < now - RenewAfter)
         {
             await connection.ExecuteAsync(
-                """
-                UPDATE dbo.Sessions
-                SET LastUsedAt = SYSUTCDATETIME(), ExpiresAt = DATEADD(DAY, @LifetimeDays, SYSUTCDATETIME())
-                WHERE Id = @Id
-                """,
-                new { session.Id, LifetimeDays = (int)Lifetime.TotalDays });
+                "UPDATE dbo.Sessions SET LastUsedAt = @Now, ExpiresAt = @ExpiresAt WHERE Id = @Id",
+                new { session.Id, Now = now, ExpiresAt = now + Lifetime });
         }
 
         return session;

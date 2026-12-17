@@ -1,4 +1,7 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using Dapper;
+using LibertyFinanceApi.Dtos;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
@@ -24,6 +27,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         await using (var masterConnection = new SqlConnection(LocalDatabaseServer + ";Database=master"))
             await masterConnection.ExecuteAsync("CREATE DATABASE [" + databaseName + "]");
 
+        await RunSchemaScriptsAsync();
+    }
+
+    /// <summary>Runs every sql/ script in number order, as setup-database.ps1 does on the live database.</summary>
+    public async Task RunSchemaScriptsAsync()
+    {
         await using var connection = new SqlConnection(ConnectionString);
         foreach (var scriptPath in Directory.GetFiles(Path.Combine(FindRepositoryRoot(), "sql"), "*.sql").Order())
             await connection.ExecuteAsync(await File.ReadAllTextAsync(scriptPath));
@@ -51,6 +60,20 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>Outside Development the API redirects HTTP to HTTPS, so the client talks HTTPS.</summary>
     public HttpClient CreateSecureClient() =>
         CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+
+    /// <summary>A client signed in as a new user of its own, so tests sharing the database never collide.</summary>
+    public async Task<HttpClient> CreateSignedInClientAsync()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        var client = CreateSecureClient();
+        var response = await client.PostAsJsonAsync(
+            "/auth/register",
+            new RegisterRequest("Test User", "user" + suffix + "@example.com", "user" + suffix, "correct horse battery"));
+        response.EnsureSuccessStatusCode();
+        var answer = await response.Content.ReadFromJsonAsync<AuthResponse>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", answer!.Token);
+        return client;
+    }
 
     private static string FindRepositoryRoot()
     {

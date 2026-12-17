@@ -1,16 +1,23 @@
 using System.Security.Claims;
-using LibertyFinanceApi.Sessions;
-using LibertyFinanceApi.Users;
+using LibertyFinanceApi.Auth;
+using LibertyFinanceApi.Data;
+using LibertyFinanceApi.Dtos;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
-namespace LibertyFinanceApi.Auth;
+namespace LibertyFinanceApi.Controllers;
 
 /// <summary>
-/// /auth endpoints: register, login, logout and me. Register and login return a session
-/// key, which the website sends back in the Authorization header (see SessionStore).
-/// Passwords are hashed (PBKDF2 with a random salt per user), never stored or logged as text.
+/// /auth: register, login, logout and me. Register and login return a session key, which the
+/// website sends back in the Authorization header (see SessionStore). Passwords are hashed
+/// (PBKDF2 with a random salt per user), never stored or logged as text.
 /// </summary>
-public static class AuthEndpoints
+[ApiController]
+[Route("auth")]
+public sealed class AuthController(
+    UserStore userStore, SessionStore sessionStore, IPasswordHasher<User> passwordHasher, TimeProvider clock) : ControllerBase
 {
     public const string RateLimitPolicy = "auth";
 
@@ -26,17 +33,9 @@ public static class AuthEndpoints
     private static readonly string UnknownUserPasswordHash =
         new PasswordHasher<User>().HashPassword(new User(), Guid.NewGuid().ToString());
 
-    public static void MapAuthEndpoints(this IEndpointRouteBuilder endpoints)
-    {
-        var group = endpoints.MapGroup("/auth");
-        group.MapPost("/register", RegisterAsync).RequireRateLimiting(RateLimitPolicy);
-        group.MapPost("/login", LoginAsync).RequireRateLimiting(RateLimitPolicy);
-        group.MapPost("/logout", LogoutAsync);
-        group.MapGet("/me", MeAsync).RequireAuthorization();
-    }
-
-    private static async Task<IResult> RegisterAsync(
-        RegisterRequest request, UserStore userStore, SessionStore sessionStore, IPasswordHasher<User> passwordHasher)
+    [HttpPost("register")]
+    [EnableRateLimiting(RateLimitPolicy)]
+    public async Task<IActionResult> Register(RegisterRequest request)
     {
         var name = request.Name?.Trim() ?? "";
         var email = request.Email?.Trim().ToLowerInvariant() ?? "";
@@ -44,7 +43,7 @@ public static class AuthEndpoints
         var password = request.Password ?? "";
 
         var errors = RegistrationValidator.Validate(name, email, username, password);
-        if (errors.Count > 0) return Results.ValidationProblem(errors);
+        if (errors.Count > 0) return ValidationProblem(new ValidationProblemDetails(errors));
 
         var passwordHash = passwordHasher.HashPassword(new User(), password);
         User user;
@@ -54,15 +53,16 @@ public static class AuthEndpoints
         }
         catch (DuplicateUserException exception)
         {
-            return Results.Conflict(new ErrorResponse(exception.Message));
+            return Conflict(new ErrorResponse(exception.Message));
         }
 
         var sessionKey = await sessionStore.CreateAsync(user.Id);
-        return Results.Created("/auth/me", new AuthResponse(sessionKey, UserResponse.From(user)));
+        return Created("/auth/me", new AuthResponse(sessionKey, UserResponse.From(user)));
     }
 
-    private static async Task<IResult> LoginAsync(
-        LoginRequest request, UserStore userStore, SessionStore sessionStore, IPasswordHasher<User> passwordHasher)
+    [HttpPost("login")]
+    [EnableRateLimiting(RateLimitPolicy)]
+    public async Task<IActionResult> Login(LoginRequest request)
     {
         var login = request.Login?.Trim().ToLowerInvariant() ?? "";
         var password = request.Password ?? "";
@@ -79,15 +79,16 @@ public static class AuthEndpoints
             return InvalidLogin();
         }
 
-        if (user.LockedUntil > DateTime.UtcNow)
-            return Results.Json(
-                new ErrorResponse("Too many failed logins. Try again in " + (int)LockoutDuration.TotalMinutes + " minutes."),
-                statusCode: StatusCodes.Status429TooManyRequests);
+        var now = clock.GetUtcNow().UtcDateTime;
+        if (user.LockedUntil > now)
+            return StatusCode(
+                StatusCodes.Status429TooManyRequests,
+                new ErrorResponse("Too many failed logins. Try again in " + (int)LockoutDuration.TotalMinutes + " minutes."));
 
         var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
         if (verification == PasswordVerificationResult.Failed)
         {
-            await userStore.RecordFailedLoginAsync(user.Id, MaximumFailedLogins, DateTime.UtcNow + LockoutDuration);
+            await userStore.RecordFailedLoginAsync(user.Id, MaximumFailedLogins, now + LockoutDuration);
             return InvalidLogin();
         }
 
@@ -97,29 +98,26 @@ public static class AuthEndpoints
 
         await userStore.RecordSuccessfulLoginAsync(user.Id);
         var sessionKey = await sessionStore.CreateAsync(user.Id);
-        return Results.Ok(new AuthResponse(sessionKey, UserResponse.From(user)));
+        return Ok(new AuthResponse(sessionKey, UserResponse.From(user)));
     }
 
     // Ends the session whose key came with the request. Without a valid key there is
     // nothing to end, and the answer is the same.
-    private static async Task<IResult> LogoutAsync(SessionStore sessionStore, HttpContext httpContext)
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout()
     {
-        if (int.TryParse(httpContext.User.FindFirstValue(SessionAuthenticationHandler.SessionIdClaim), out var sessionId))
+        if (int.TryParse(User.FindFirstValue(SessionAuthenticationHandler.SessionIdClaim), out var sessionId))
             await sessionStore.DeleteAsync(sessionId);
-        return Results.NoContent();
+        return NoContent();
     }
 
-    private static async Task<IResult> MeAsync(UserStore userStore, HttpContext httpContext)
+    [Authorize]
+    [HttpGet("me")]
+    public async Task<IActionResult> Me()
     {
-        var userIdText = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!int.TryParse(userIdText, out var userId)) return Results.Unauthorized();
-
-        var user = await userStore.FindByIdAsync(userId);
-        if (user is null) return Results.Unauthorized();
-
-        return Results.Ok(UserResponse.From(user));
+        var user = await userStore.FindByIdAsync(User.UserId());
+        return user is null ? Unauthorized() : Ok(UserResponse.From(user));
     }
 
-    private static IResult InvalidLogin() =>
-        Results.Json(new ErrorResponse(InvalidLoginMessage), statusCode: StatusCodes.Status401Unauthorized);
+    private UnauthorizedObjectResult InvalidLogin() => Unauthorized(new ErrorResponse(InvalidLoginMessage));
 }

@@ -1,4 +1,4 @@
-namespace LibertyFinanceApi.Users;
+namespace LibertyFinanceApi.Data;
 
 /// <summary>One row of the Users table. Dates are UTC.</summary>
 public sealed class User

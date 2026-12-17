@@ -1,9 +1,10 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using LibertyFinanceApi.Data;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
-namespace LibertyFinanceApi.Sessions;
+namespace LibertyFinanceApi.Auth;
 
 /// <summary>
 /// Signs a request in from its "Authorization: Bearer &lt;session key&gt;" header.

@@ -1,17 +1,13 @@
 using Dapper;
-using LibertyFinanceApi.Database;
 using Microsoft.Data.SqlClient;
 
-namespace LibertyFinanceApi.Users;
-
-/// <summary>Thrown when a new user's email or username is already registered.</summary>
-public sealed class DuplicateUserException(string message) : Exception(message);
+namespace LibertyFinanceApi.Data;
 
 /// <summary>
 /// Reads and writes the Users table with plain SQL through Dapper.
 /// Every value goes in as an @parameter: never build SQL text from input.
 /// </summary>
-public sealed class UserStore(DatabaseConnectionFactory connectionFactory)
+public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeProvider clock)
 {
     // SQL Server error numbers for a unique constraint or unique index violation.
     private const int UniqueConstraintViolation = 2627;
@@ -64,12 +60,12 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory)
         {
             return await connection.QuerySingleAsync<User>(
                 """
-                INSERT INTO dbo.Users (Name, Email, Username, PasswordHash)
+                INSERT INTO dbo.Users (Name, Email, Username, PasswordHash, CreatedAt, UpdatedAt)
                 OUTPUT INSERTED.Id, INSERTED.Name, INSERTED.Email, INSERTED.Username, INSERTED.PasswordHash,
                        INSERTED.CreatedAt, INSERTED.LastLoginAt, INSERTED.FailedLoginCount, INSERTED.LockedUntil
-                VALUES (@Name, @Email, @Username, @PasswordHash)
+                VALUES (@Name, @Email, @Username, @PasswordHash, @Now, @Now)
                 """,
-                new { Name = name, Email = email, Username = username, PasswordHash = passwordHash });
+                new { Name = name, Email = email, Username = username, PasswordHash = passwordHash, Now = clock.GetUtcNow().UtcDateTime });
         }
         catch (SqlException exception) when (exception.Number is UniqueConstraintViolation or UniqueIndexViolation)
         {
@@ -87,10 +83,10 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory)
         await connection.ExecuteAsync(
             """
             UPDATE dbo.Users
-            SET LastLoginAt = SYSUTCDATETIME(), FailedLoginCount = 0, LockedUntil = NULL
+            SET LastLoginAt = @Now, FailedLoginCount = 0, LockedUntil = NULL
             WHERE Id = @Id
             """,
-            new { Id = id });
+            new { Id = id, Now = clock.GetUtcNow().UtcDateTime });
     }
 
     /// <summary>
@@ -117,5 +113,22 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory)
         await connection.ExecuteAsync(
             "UPDATE dbo.Users SET PasswordHash = @PasswordHash WHERE Id = @Id",
             new { Id = id, PasswordHash = passwordHash });
+    }
+
+    /// <summary>The user's preferences as a JSON object, or null when none were saved.</summary>
+    public async Task<string?> FindPreferencesAsync(int id)
+    {
+        await using var connection = connectionFactory.Create();
+        return await connection.QuerySingleOrDefaultAsync<string?>(
+            "SELECT Preferences FROM dbo.Users WHERE Id = @Id",
+            new { Id = id });
+    }
+
+    public async Task UpdatePreferencesAsync(int id, string preferences)
+    {
+        await using var connection = connectionFactory.Create();
+        await connection.ExecuteAsync(
+            "UPDATE dbo.Users SET Preferences = @Preferences, UpdatedAt = @Now WHERE Id = @Id",
+            new { Id = id, Preferences = preferences, Now = clock.GetUtcNow().UtcDateTime });
     }
 }

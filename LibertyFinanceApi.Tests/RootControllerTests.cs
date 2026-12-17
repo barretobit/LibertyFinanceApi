@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace LibertyFinanceApi.Tests;
 
-public sealed class RootEndpointTests(ApiFactory factory) : IClassFixture<ApiFactory>
+public sealed class RootControllerTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     [Fact]
     public async Task Root_ShowsVersionAndCommit()
