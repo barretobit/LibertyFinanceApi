@@ -5,7 +5,7 @@
 #   3. Lists the database's tables, as a check.
 # Asks for the password when the file still has the placeholder, or when run with -NewPassword.
 #
-#   powershell -ExecutionPolicy Bypass -File .\setup-database.ps1 [-NewPassword]
+#   setup-database.bat [-NewPassword]   (or: powershell -ExecutionPolicy Bypass -File .\setup-database.ps1)
 
 param([switch]$NewPassword)
 

@@ -3,6 +3,7 @@ using LibertyFinanceApi.Auth;
 using LibertyFinanceApi.Controllers;
 using LibertyFinanceApi.Data;
 using LibertyFinanceApi.Filters;
+using LibertyFinanceApi.Middleware;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 
@@ -35,6 +36,7 @@ builder.Services.AddScoped<IncomeStore>();
 builder.Services.AddScoped<ExpenseStore>();
 builder.Services.AddScoped<DebtStore>();
 builder.Services.AddScoped<GoalStore>();
+builder.Services.AddScoped<LogStore>();
 builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 
 // A request body must have every `required` field, and null only where the type allows it,
@@ -84,6 +86,9 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithHeaders("Content-Type", "Authorization")));
 
 var app = builder.Build();
+
+// First, so it sees every answer: logs each error in the Logs table and turns a crash into a 500.
+app.UseMiddleware<ErrorLoggingMiddleware>();
 
 if (!app.Environment.IsDevelopment())
 {
