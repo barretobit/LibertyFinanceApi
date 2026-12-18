@@ -187,6 +187,32 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(profilePath + "/transactions", transaction)).StatusCode);
     }
 
+    [Fact]
+    public async Task OnceExpense_IsPaidInItsMonth()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var expensesPath = await CreateProfileAsync(client) + "/expenses";
+        object Expense(string frequency, int? paymentMonth) =>
+            new { year = 2026, description = "New laptop", amount = 1800, currency = "CHF", frequency, paymentMonth };
+
+        var created = await PostAsync(client, expensesPath, Expense("once", 9));
+        Assert.Equal("once", created.GetProperty("frequency").GetString());
+        Assert.Equal(9, created.GetProperty("paymentMonth").GetInt32());
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync(expensesPath, Expense("yearly", null))).StatusCode);
+
+        // A one-off expense needs its month; a monthly one has none.
+        var onceWithoutMonth = await client.PostAsJsonAsync(expensesPath, Expense("once", null));
+        Assert.Equal(HttpStatusCode.BadRequest, onceWithoutMonth.StatusCode);
+        Assert.Contains("CK_Expenses_PaymentMonthByFrequency", await onceWithoutMonth.Content.ReadAsStringAsync());
+        var monthlyWithMonth = await client.PostAsJsonAsync(expensesPath, Expense("monthly", 3));
+        Assert.Equal(HttpStatusCode.BadRequest, monthlyWithMonth.StatusCode);
+        Assert.Contains("CK_Expenses_PaymentMonthByFrequency", await monthlyWithMonth.Content.ReadAsStringAsync());
+
+        var weekly = await client.PostAsJsonAsync(expensesPath, Expense("weekly", null));
+        Assert.Equal(HttpStatusCode.BadRequest, weekly.StatusCode);
+        Assert.Contains("CK_Expenses_Frequency", await weekly.Content.ReadAsStringAsync());
+    }
+
     private async Task<int> CountProfileDataRowsAsync()
     {
         await using var connection = new SqlConnection(factory.ConnectionString);

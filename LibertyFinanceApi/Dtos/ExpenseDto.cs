@@ -1,6 +1,10 @@
 namespace LibertyFinanceApi.Dtos;
 
-/// <summary>A planned expense of a year. Frequency is 'monthly' or 'yearly'; PaymentMonth (1 to 12) is for yearly only.</summary>
+/// <summary>
+/// A planned expense of a year. Frequency is 'monthly', 'yearly' or 'once' (paid a single time).
+/// PaymentMonth (1 to 12): none for monthly, optional for yearly (none: spread over the year),
+/// required for once.
+/// </summary>
 public sealed record ExpenseDto
 {
     public int? Id { get; init; }

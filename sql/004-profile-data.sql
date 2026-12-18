@@ -183,7 +183,7 @@ BEGIN
     CREATE INDEX IX_Incomes_ProfileId ON dbo.Incomes (ProfileId);
 END
 
--- PaymentMonth (1 to 12) is for yearly expenses only.
+-- PaymentMonth (1 to 12) is for yearly expenses only. 006 adds one-off ('once') expenses.
 IF OBJECT_ID(N'dbo.Expenses', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.Expenses (
