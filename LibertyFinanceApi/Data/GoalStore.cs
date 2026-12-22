@@ -10,17 +10,25 @@ public sealed class GoalStore(DatabaseConnectionFactory connectionFactory, TimeP
 {
     private sealed record AllocationRow(int GoalId, int AccountId, decimal SharePercent);
 
+    /// <summary>The goals of profile @ProfileId, then their allocations: read both with ReadListAsync. Also part of ProfileDataStore's batch.</summary>
+    public const string ListSql =
+        """
+        SELECT * FROM dbo.Goals WHERE ProfileId = @ProfileId ORDER BY Id;
+        SELECT GoalId, AccountId, SharePercent FROM dbo.GoalAllocations
+        WHERE GoalId IN (SELECT Id FROM dbo.Goals WHERE ProfileId = @ProfileId)
+        ORDER BY GoalId, Position
+        """;
+
     public async Task<IEnumerable<GoalDto>> ListAsync(int profileId)
     {
         await using var connection = connectionFactory.Create();
-        await using var results = await connection.QueryMultipleAsync(
-            """
-            SELECT * FROM dbo.Goals WHERE ProfileId = @ProfileId ORDER BY Id;
-            SELECT GoalId, AccountId, SharePercent FROM dbo.GoalAllocations
-            WHERE GoalId IN (SELECT Id FROM dbo.Goals WHERE ProfileId = @ProfileId)
-            ORDER BY GoalId, Position;
-            """,
-            new { ProfileId = profileId });
+        await using var results = await connection.QueryMultipleAsync(ListSql, new { ProfileId = profileId });
+        return await ReadListAsync(results);
+    }
+
+    /// <summary>Reads the two results of ListSql: the goals, each with its allocations.</summary>
+    public static async Task<IReadOnlyList<GoalDto>> ReadListAsync(SqlMapper.GridReader results)
+    {
         var goals = await results.ReadAsync<GoalDto>();
         var allocations = (await results.ReadAsync<AllocationRow>()).ToLookup(
             row => row.GoalId,

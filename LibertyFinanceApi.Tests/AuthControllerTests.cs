@@ -226,6 +226,8 @@ public sealed class AuthControllerTests(ApiFactory factory) : IClassFixture<ApiF
 
         Assert.Equal("https://barretobit.github.io", response.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Contains("Authorization", response.Headers.GetValues("Access-Control-Allow-Headers").Single(), StringComparison.OrdinalIgnoreCase);
+        // Browsers remember the answer instead of asking before every call.
+        Assert.Equal("7200", response.Headers.GetValues("Access-Control-Max-Age").Single());
     }
 
     [Fact]

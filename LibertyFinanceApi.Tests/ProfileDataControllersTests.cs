@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -94,6 +95,66 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
 
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/profiles/" + Id(created))).StatusCode);
         Assert.Empty((await client.GetFromJsonAsync<JsonElement[]>("/profiles"))!);
+    }
+
+    [Fact]
+    public async Task Data_AnswersTheProfileWithTheSameListsAsEachCollection()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var profilePath = await CreateProfileAsync(client);
+        var items = await CreateOneOfEverythingAsync(client, profilePath);
+        // Another profile of the same user: its data must not show up.
+        await CreateOneOfEverythingAsync(client, "/profiles/" + Id(await PostAsync(client, "/profiles", new { name = "Family", mainCurrency = "EUR" })));
+
+        var names = items.Select(item => item.Collection).ToList();
+        var answer = await client.GetFromJsonAsync<JsonElement>(profilePath + "/data?collections=" + string.Join(',', names));
+
+        Assert.Equal("Personal", answer.GetProperty("profile").GetProperty("name").GetString());
+        var collections = answer.GetProperty("collections");
+        Assert.Equal(names, collections.EnumerateObject().Select(property => property.Name));
+        foreach (var name in names)
+            Assert.Equal(await client.GetStringAsync(profilePath + "/" + name), collections.GetProperty(name).GetRawText());
+    }
+
+    [Fact]
+    public async Task Data_AnswersOnlyTheListsAskedFor()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var profilePath = await CreateProfileAsync(client);
+
+        var some = await client.GetFromJsonAsync<JsonElement>(profilePath + "/data?collections=goals,accounts,goals");
+        Assert.Equal(["goals", "accounts"], some.GetProperty("collections").EnumerateObject().Select(property => property.Name));
+
+        var none = await client.GetFromJsonAsync<JsonElement>(profilePath + "/data");
+        Assert.Empty(none.GetProperty("collections").EnumerateObject());
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(profilePath + "/data?collections=accounts,users")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Data_OfAnotherUserOrWithoutSession_IsRefused()
+    {
+        var owner = await factory.CreateSignedInClientAsync();
+        var path = await CreateProfileAsync(owner) + "/data?collections=accounts,transactions";
+
+        var stranger = await factory.CreateSignedInClientAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateSecureClient().GetAsync(path)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Answers_AreCompressedWhenTheBrowserAcceptsIt()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var request = new HttpRequestMessage(HttpMethod.Get, await CreateProfileAsync(client) + "/data?collections=accounts");
+        request.Headers.Add("Accept-Encoding", "gzip");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal("gzip", Assert.Single(response.Content.Headers.ContentEncoding));
+        await using var unzipped = new GZipStream(await response.Content.ReadAsStreamAsync(), CompressionMode.Decompress);
+        var answer = await JsonSerializer.DeserializeAsync<JsonElement>(unzipped);
+        Assert.Equal("Personal", answer.GetProperty("profile").GetProperty("name").GetString());
     }
 
     [Fact]

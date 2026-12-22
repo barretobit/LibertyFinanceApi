@@ -14,10 +14,28 @@ namespace LibertyFinanceApi.Controllers;
 [ApiController]
 [Authorize]
 [Route("profiles")]
-public sealed class ProfilesController(ProfileStore store) : ControllerBase
+public sealed class ProfilesController(ProfileStore store, ProfileDataStore dataStore) : ControllerBase
 {
     [HttpGet]
     public async Task<IEnumerable<ProfileDto>> List() => await store.ListAsync(User.UserId());
+
+    /// <summary>
+    /// The profile and the lists named in ?collections=accounts,transactions,... (names as in
+    /// /profiles/{profileId}/{collection}), in one answer: what a page needs to open.
+    /// </summary>
+    [HttpGet("{id:int}/data")]
+    public async Task<IActionResult> Data(int id, [FromQuery] string? collections)
+    {
+        var names = (collections ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct()
+            .ToList();
+        if (!names.All(ProfileDataStore.IsCollection))
+            return BadRequest(new ErrorResponse("Unknown collection."));
+
+        var data = await dataStore.FindAsync(User.UserId(), id, names);
+        return data is null ? NotFound() : Ok(data);
+    }
 
     [HttpPost]
     public async Task<IActionResult> Create(ProfileDto profile)

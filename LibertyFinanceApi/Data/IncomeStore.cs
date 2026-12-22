@@ -6,11 +6,14 @@ namespace LibertyFinanceApi.Data;
 /// <summary>Incomes table.</summary>
 public sealed class IncomeStore(DatabaseConnectionFactory connectionFactory, TimeProvider clock)
 {
+    /// <summary>The list of profile @ProfileId. Also part of ProfileDataStore's batch.</summary>
+    public const string ListSql = "SELECT * FROM dbo.Incomes WHERE ProfileId = @ProfileId ORDER BY Id";
+
     public async Task<IEnumerable<IncomeDto>> ListAsync(int profileId)
     {
         await using var connection = connectionFactory.Create();
         return await connection.QueryAsync<IncomeDto>(
-            "SELECT * FROM dbo.Incomes WHERE ProfileId = @ProfileId ORDER BY Id",
+            ListSql,
             new { ProfileId = profileId });
     }
 

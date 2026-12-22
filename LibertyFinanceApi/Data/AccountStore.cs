@@ -6,11 +6,14 @@ namespace LibertyFinanceApi.Data;
 /// <summary>Accounts table. Portfolio and custodian must be of the same profile.</summary>
 public sealed class AccountStore(DatabaseConnectionFactory connectionFactory, TimeProvider clock)
 {
+    /// <summary>The list of profile @ProfileId. Also part of ProfileDataStore's batch.</summary>
+    public const string ListSql = $"SELECT * FROM dbo.Accounts WHERE PortfolioId IN ({ProfileSql.PortfolioIds}) ORDER BY Id";
+
     public async Task<IEnumerable<AccountDto>> ListAsync(int profileId)
     {
         await using var connection = connectionFactory.Create();
         return await connection.QueryAsync<AccountDto>(
-            $"SELECT * FROM dbo.Accounts WHERE PortfolioId IN ({ProfileSql.PortfolioIds}) ORDER BY Id",
+            ListSql,
             new { ProfileId = profileId });
     }
 
