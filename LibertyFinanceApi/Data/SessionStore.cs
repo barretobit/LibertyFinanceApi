@@ -66,4 +66,18 @@ public sealed class SessionStore(DatabaseConnectionFactory connectionFactory, Ti
         await using var connection = connectionFactory.Create();
         await connection.ExecuteAsync("DELETE FROM dbo.Sessions WHERE Id = @Id", new { Id = sessionId });
     }
+
+    /// <summary>Ends every session of the user but this one. Returns how many still worked.</summary>
+    public async Task<int> DeleteOthersAsync(int userId, int keptSessionId)
+    {
+        await using var connection = connectionFactory.Create();
+        return await connection.ExecuteScalarAsync<int>(
+            """
+            SET NOCOUNT ON;
+            DECLARE @Ended TABLE (ExpiresAt DATETIME2);
+            DELETE FROM dbo.Sessions OUTPUT DELETED.ExpiresAt INTO @Ended WHERE UserId = @UserId AND Id <> @KeptSessionId;
+            SELECT COUNT(*) FROM @Ended WHERE ExpiresAt > @Now;
+            """,
+            new { UserId = userId, KeptSessionId = keptSessionId, Now = clock.GetUtcNow().UtcDateTime });
+    }
 }

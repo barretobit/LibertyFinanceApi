@@ -1,8 +1,9 @@
 # Sets up the production database for the API:
 #   1. Asks for the database password (typed, never shown) and saves it into the
 #      git-ignored LibertyFinanceApi\appsettings.Production.json.
-#   2. Runs every sql\*.sql script, in number order, on that database.
-#   3. Lists the database's tables, as a check.
+#   2. Writes a full backup into backups\ (backup-database.ps1); without it nothing else runs.
+#   3. Runs every sql\*.sql script, in number order, on that database.
+#   4. Lists the database's tables, as a check.
 # Asks for the password when the file still has the placeholder, or when run with -NewPassword.
 #
 #   setup-database.bat [-NewPassword]   (or: powershell -ExecutionPolicy Bypass -File .\setup-database.ps1)
@@ -31,6 +32,8 @@ if ($NewPassword -or $connection['Password'] -eq $placeholder) {
     $settings | ConvertTo-Json -Depth 10 | Set-Content $settingsPath -Encoding UTF8
     Write-Host 'Password saved in LibertyFinanceApi\appsettings.Production.json (git ignores this file).'
 }
+
+& (Join-Path $PSScriptRoot 'backup-database.ps1')
 
 # sqlcmd reads the password from SQLCMDPASSWORD, which keeps it off the command line.
 $env:SQLCMDPASSWORD = $connection['Password']

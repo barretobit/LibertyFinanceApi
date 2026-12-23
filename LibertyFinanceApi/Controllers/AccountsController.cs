@@ -6,7 +6,10 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace LibertyFinanceApi.Controllers;
 
-/// <summary>Accounts of a profile. A portfolio or custodian of another profile answers 404.</summary>
+/// <summary>
+/// Accounts of a profile. A portfolio or custodian of another profile answers 404. An account that
+/// ever held anything is not deleted (409): PUT its disabledOn to close it, null to open it again.
+/// </summary>
 [ApiController]
 [Authorize]
 [RequireOwnProfile]
@@ -31,6 +34,10 @@ public sealed class AccountsController(AccountStore store) : ControllerBase
     }
 
     [HttpDelete("{id:int}")]
-    public async Task<IActionResult> Delete(int profileId, int id) =>
-        await store.DeleteAsync(profileId, id) ? NoContent() : NotFound();
+    public async Task<IActionResult> Delete(int profileId, int id)
+    {
+        if (await store.HasHistoryAsync(profileId, id))
+            return Conflict(new ErrorResponse("This account has a history, which would be lost. Close it instead."));
+        return await store.DeleteAsync(profileId, id) ? NoContent() : NotFound();
+    }
 }

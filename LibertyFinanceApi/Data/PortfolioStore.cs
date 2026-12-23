@@ -44,7 +44,16 @@ public sealed class PortfolioStore(DatabaseConnectionFactory connectionFactory, 
             ProfileSql.Parameters(portfolio with { Id = id }, profileId, clock));
     }
 
-    /// <summary>Deletes the portfolio with its accounts and everything in them. False when it is not in the profile.</summary>
+    /// <summary>Whether the portfolio has accounts, closed ones too: it is then not deleted.</summary>
+    public async Task<bool> HasAccountsAsync(int profileId, int id)
+    {
+        await using var connection = connectionFactory.Create();
+        return await connection.ExecuteScalarAsync<bool>(
+            $"SELECT CAST(COUNT(*) AS BIT) FROM dbo.Accounts WHERE PortfolioId = @Id AND PortfolioId IN ({ProfileSql.PortfolioIds})",
+            new { Id = id, ProfileId = profileId });
+    }
+
+    /// <summary>Deletes the portfolio (one with accounts: see HasAccountsAsync). False when it is not in the profile.</summary>
     public async Task<bool> DeleteAsync(int profileId, int id)
     {
         await using var connection = connectionFactory.Create();

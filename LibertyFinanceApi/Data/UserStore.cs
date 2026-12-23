@@ -69,10 +69,7 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeP
         }
         catch (SqlException exception) when (exception.Number is UniqueConstraintViolation or UniqueIndexViolation)
         {
-            if (exception.Message.Contains("UQ_Users_Email", StringComparison.Ordinal))
-                throw new DuplicateUserException("This email is already registered.");
-            if (exception.Message.Contains("UQ_Users_Username", StringComparison.Ordinal))
-                throw new DuplicateUserException("This username is already taken.");
+            if (DuplicateUser(exception) is { } duplicate) throw duplicate;
             throw;
         }
     }
@@ -113,6 +110,50 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeP
         await connection.ExecuteAsync(
             "UPDATE dbo.Users SET PasswordHash = @PasswordHash WHERE Id = @Id",
             new { Id = id, PasswordHash = passwordHash });
+    }
+
+    /// <summary>Sets name, email and username. The unique constraints decide duplicates, as in CreateAsync.</summary>
+    public async Task UpdateDetailsAsync(int id, string name, string email, string username)
+    {
+        await using var connection = connectionFactory.Create();
+        try
+        {
+            await connection.ExecuteAsync(
+                "UPDATE dbo.Users SET Name = @Name, Email = @Email, Username = @Username, UpdatedAt = @Now WHERE Id = @Id",
+                new { Id = id, Name = name, Email = email, Username = username, Now = clock.GetUtcNow().UtcDateTime });
+        }
+        catch (SqlException exception) when (exception.Number is UniqueConstraintViolation or UniqueIndexViolation)
+        {
+            if (DuplicateUser(exception) is { } duplicate) throw duplicate;
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Deletes the user with everything of theirs: sessions, profiles and all in them go with the
+    /// Users row (ON DELETE CASCADE), the logs by their UserId. All or nothing, and for good.
+    /// </summary>
+    public async Task DeleteAsync(int id)
+    {
+        await using var connection = connectionFactory.Create();
+        await connection.ExecuteAsync(
+            """
+            SET XACT_ABORT ON;
+            BEGIN TRANSACTION;
+            DELETE FROM dbo.Logs WHERE UserId = @Id;
+            DELETE FROM dbo.Users WHERE Id = @Id;
+            COMMIT TRANSACTION;
+            """,
+            new { Id = id });
+    }
+
+    private static DuplicateUserException? DuplicateUser(SqlException exception)
+    {
+        if (exception.Message.Contains("UQ_Users_Email", StringComparison.Ordinal))
+            return new DuplicateUserException("This email is already registered.");
+        if (exception.Message.Contains("UQ_Users_Username", StringComparison.Ordinal))
+            return new DuplicateUserException("This username is already taken.");
+        return null;
     }
 
     /// <summary>The user's preferences as a JSON object, or null when none were saved.</summary>

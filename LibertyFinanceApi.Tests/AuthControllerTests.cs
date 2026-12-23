@@ -214,6 +214,103 @@ public sealed class AuthControllerTests(ApiFactory factory) : IClassFixture<ApiF
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
+    private const string NewPassword = "another horse battery";
+
+    [Fact]
+    public async Task ChangePassword_ReplacesItAndEndsTheOtherSessions()
+    {
+        var (firstKey, user) = await RegisterAsync();
+        var secondKey = await LoginAsync(user.Username!);
+
+        var response = await ClientWithKey(firstKey).PutAsJsonAsync("/auth/password", new ChangePasswordRequest(Password, NewPassword));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, (await response.Content.ReadFromJsonAsync<EndedSessionsResponse>())!.EndedCount);
+        Assert.Equal(HttpStatusCode.OK, (await ClientWithKey(firstKey).GetAsync("/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ClientWithKey(secondKey).GetAsync("/auth/me")).StatusCode);
+        var client = factory.CreateSecureClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/auth/login", new LoginRequest(user.Username, Password))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/auth/login", new LoginRequest(user.Username, NewPassword))).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("wrong password here", NewPassword, "currentPassword")]
+    [InlineData(null, NewPassword, "currentPassword")]
+    [InlineData(Password, "short", "newPassword")]
+    [InlineData(Password, null, "newPassword")]
+    public async Task ChangePassword_SaysWhichFieldIsWrong(string? currentPassword, string? newPassword, string field)
+    {
+        var (sessionKey, user) = await RegisterAsync();
+
+        var response = await ClientWithKey(sessionKey).PutAsJsonAsync("/auth/password", new ChangePasswordRequest(currentPassword, newPassword));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("\"" + field + "\"", await response.Content.ReadAsStringAsync());
+        await LoginAsync(user.Username!);
+    }
+
+    [Fact]
+    public async Task WrongCurrentPassword_LocksAfterFiveFailuresAsALoginDoes()
+    {
+        var (sessionKey, _) = await RegisterAsync();
+        var client = ClientWithKey(sessionKey);
+
+        for (var attempt = 0; attempt < 5; attempt++)
+            await client.PutAsJsonAsync("/auth/password", new ChangePasswordRequest("wrong password here", NewPassword));
+        var withRightPassword = await client.PutAsJsonAsync("/auth/password", new ChangePasswordRequest(Password, NewPassword));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, withRightPassword.StatusCode);
+    }
+
+    [Fact]
+    public async Task ChangeDetails_NeedsThePasswordAndFreeNames()
+    {
+        var (sessionKey, user) = await RegisterAsync();
+        var (_, other) = await RegisterAsync();
+        var client = ClientWithKey(sessionKey);
+        var changed = NewUser();
+
+        var wrongPassword = await client.PutAsJsonAsync("/auth/me", new ChangeUserRequest("New Name", changed.Email, changed.Username, "wrong password here"));
+        var takenUsername = await client.PutAsJsonAsync("/auth/me", new ChangeUserRequest("New Name", changed.Email, other.Username, Password));
+        var invalidEmail = await client.PutAsJsonAsync("/auth/me", new ChangeUserRequest("New Name", "not-an-email", changed.Username, Password));
+        Assert.Equal(HttpStatusCode.BadRequest, wrongPassword.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, takenUsername.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidEmail.StatusCode);
+        Assert.Equal(user.Username, (await client.GetFromJsonAsync<UserResponse>("/auth/me"))!.Username);
+
+        var response = await client.PutAsJsonAsync("/auth/me", new ChangeUserRequest("New Name", changed.Email, changed.Username, Password));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(changed.Username, (await client.GetFromJsonAsync<UserResponse>("/auth/me"))!.Username);
+        await LoginAsync(changed.Email!);
+    }
+
+    [Fact]
+    public async Task EndOtherSessions_KeepsThisOne()
+    {
+        var (firstKey, user) = await RegisterAsync();
+        var secondKey = await LoginAsync(user.Username!);
+        var (strangerKey, _) = await RegisterAsync();
+
+        var response = await ClientWithKey(firstKey).DeleteAsync("/auth/sessions");
+
+        Assert.Equal(1, (await response.Content.ReadFromJsonAsync<EndedSessionsResponse>())!.EndedCount);
+        Assert.Equal(HttpStatusCode.OK, (await ClientWithKey(firstKey).GetAsync("/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ClientWithKey(secondKey).GetAsync("/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ClientWithKey(strangerKey).GetAsync("/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AccountChanges_NeedASession()
+    {
+        var client = factory.CreateSecureClient();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PutAsJsonAsync("/auth/password", new ChangePasswordRequest(Password, NewPassword))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.DeleteAsync("/auth/sessions")).StatusCode);
+        var delete = new HttpRequestMessage(HttpMethod.Delete, "/auth/me") { Content = JsonContent.Create(new DeleteUserRequest(Password)) };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(delete)).StatusCode);
+    }
+
     [Fact]
     public async Task Cors_AllowsGitHubPagesToSendTheSessionKey()
     {

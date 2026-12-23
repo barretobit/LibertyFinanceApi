@@ -487,3 +487,6 @@ appsettings.Production.json
 web-deploy-password.secure
 # The MonsterASP publish profile holds no password, so it is committed.
 !LibertyFinanceApi/Properties/PublishProfiles/MonsterASP.pubxml
+
+# Database backups written by backup-database.ps1: everybody's data. Never commit.
+backups/

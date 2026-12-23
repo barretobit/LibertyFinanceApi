@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace LibertyFinanceApi.Auth;
 
-/// <summary>Checks sign-up input. Values arrive already trimmed and, for email and username, lowercased.</summary>
+/// <summary>Checks sign-up input, and the same values when they change later. Values arrive already trimmed and, for email and username, lowercased.</summary>
 public static partial class RegistrationValidator
 {
     public const int MaximumNameLength = 100;
@@ -18,6 +18,17 @@ public static partial class RegistrationValidator
 
     public static Dictionary<string, string[]> Validate(string name, string email, string username, string password)
     {
+        var errors = ValidateDetails(name, email, username);
+        if (!IsPassword(password)) errors["password"] = [PasswordMessage];
+        return errors;
+    }
+
+    public static readonly string PasswordMessage = "Password must be " + MinimumPasswordLength + " to " + MaximumPasswordLength + " characters.";
+
+    public static bool IsPassword(string password) => password.Length is >= MinimumPasswordLength and <= MaximumPasswordLength;
+
+    public static Dictionary<string, string[]> ValidateDetails(string name, string email, string username)
+    {
         var errors = new Dictionary<string, string[]>();
 
         if (name.Length == 0 || name.Length > MaximumNameLength)
@@ -28,9 +39,6 @@ public static partial class RegistrationValidator
 
         if (!UsernamePattern().IsMatch(username))
             errors["username"] = ["Username must be 3 to 32 characters: letters, numbers, _ . or -."];
-
-        if (password.Length < MinimumPasswordLength || password.Length > MaximumPasswordLength)
-            errors["password"] = ["Password must be " + MinimumPasswordLength + " to " + MaximumPasswordLength + " characters."];
 
         return errors;
     }

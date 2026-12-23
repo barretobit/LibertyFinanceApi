@@ -23,7 +23,7 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
     private static async Task<string> CreateProfileAsync(HttpClient client) =>
         "/profiles/" + Id(await PostAsync(client, "/profiles", new { name = "Personal", mainCurrency = "CHF" }));
 
-    private static object CashAccount(int portfolioId, int? custodianId = null, string? disabledOn = null) => new
+    private static object CashAccount(int portfolioId, int? custodianId = null, string? disabledOn = null, decimal openingValue = 40000) => new
     {
         portfolioId,
         custodianId,
@@ -31,7 +31,7 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
         type = "Cash Account",
         currency = "CHF",
         openingDate = "2026-01-01",
-        openingValue = 40000,
+        openingValue,
         trackPerformance = false,
         valueOnly = false,
         includeInNetWorth = true,
@@ -52,7 +52,7 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
 
         var custodianId = await AddAsync("custodians", new { name = "Bank" });
         var portfolioId = await AddAsync("portfolios", new { name = "Growth" });
-        var accountId = await AddAsync("accounts", CashAccount(portfolioId, custodianId));
+        var accountId = await AddAsync("accounts", CashAccount(portfolioId, custodianId, openingValue: 0));
         await AddAsync("transactions", new { accountId, type = "deposit", date = "2026-02-01", amount = 1000 });
         var assetId = await AddAsync("assets", new
         {
@@ -248,6 +248,102 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(profilePath + "/transactions", transaction)).StatusCode);
     }
 
+    private static object Account(int portfolioId, string type, bool? automaticValues, string? metalType = null, string? disabledOn = null) => new
+    {
+        portfolioId, name = "Account", type, currency = "CHF", metalType, openingDate = "2026-01-01", openingValue = 0,
+        trackPerformance = true, valueOnly = false, automaticValues, includeInNetWorth = true, includeInLiquidNetWorth = true, disabledOn,
+    };
+
+    [Fact]
+    public async Task AutomaticValues_FollowTheTypeAndTheChoice()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var profilePath = await CreateProfileAsync(client);
+        var portfolioId = Id(await PostAsync(client, profilePath + "/portfolios", new { name = "Growth" }));
+        async Task<JsonElement> AddAsync(string type, bool? automaticValues, string? metalType = null) =>
+            await PostAsync(client, profilePath + "/accounts", Account(portfolioId, type, automaticValues, metalType));
+        static bool IsAutomatic(JsonElement account) => account.GetProperty("automaticValues").GetBoolean();
+
+        Assert.True(IsAutomatic(await AddAsync("Precious Metal", null, "Gold")));
+        Assert.True(IsAutomatic(await AddAsync("Precious Metal", false, "Gold")));
+        Assert.False(IsAutomatic(await AddAsync("Cash Account", true)));
+        Assert.False(IsAutomatic(await AddAsync("Investment Account", null)));
+        var shares = await AddAsync("Investment Account", true);
+        Assert.True(IsAutomatic(shares));
+
+        // A page from before automatic values does not send the field: the choice stays.
+        async Task<JsonElement> UpdateAsync(bool? automaticValues) =>
+            await (await client.PutAsJsonAsync(profilePath + "/accounts/" + Id(shares), Account(portfolioId, "Investment Account", automaticValues)))
+                .Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(IsAutomatic(await UpdateAsync(null)));
+        Assert.False(IsAutomatic(await UpdateAsync(false)));
+        Assert.True(IsAutomatic(await UpdateAsync(true)));
+
+        // Its value cannot be typed; shares can be bought.
+        var valuation = await client.PostAsJsonAsync(profilePath + "/transactions", new { accountId = Id(shares), type = "valuation", date = "2026-02-01", amount = 1000 });
+        Assert.Equal(HttpStatusCode.BadRequest, valuation.StatusCode);
+        Assert.Contains("buys and sells only", await valuation.Content.ReadAsStringAsync());
+        await PostAsync(client, profilePath + "/transactions", new { accountId = Id(shares), type = "buy", date = "2026-02-01", amount = 1000, symbol = "NESN.SW", quantity = 10, unitPrice = 100 });
+    }
+
+    [Fact]
+    public async Task AccountWithHistory_IsClosedAndOpenedAgainNotDeleted()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var profilePath = await CreateProfileAsync(client);
+        var portfolioPath = profilePath + "/portfolios/" + Id(await PostAsync(client, profilePath + "/portfolios", new { name = "Growth" }));
+        var portfolioId = int.Parse(portfolioPath.Split('/')[^1]);
+        var accountId = Id(await PostAsync(client, profilePath + "/accounts", Account(portfolioId, "Investment Account", false)));
+        var accountPath = profilePath + "/accounts/" + accountId;
+        await PostAsync(client, profilePath + "/transactions", new { accountId, type = "deposit", date = "2026-02-01", amount = 1000 });
+
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync(accountPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync(portfolioPath)).StatusCode);
+
+        var closed = await client.PutAsJsonAsync(accountPath, Account(portfolioId, "Investment Account", false, disabledOn: "2026-03-01"));
+        Assert.Equal("2026-03-01", (await closed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("disabledOn").GetString());
+        var opened = await client.PutAsJsonAsync(accountPath, Account(portfolioId, "Investment Account", false));
+        Assert.Equal(JsonValueKind.Null, (await opened.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("disabledOn").ValueKind);
+        Assert.Single((await client.GetFromJsonAsync<JsonElement[]>(profilePath + "/transactions"))!);
+
+        // One that never held anything was a mistake: it can go, and then its portfolio too.
+        var emptyId = Id(await PostAsync(client, profilePath + "/portfolios", new { name = "Empty" }));
+        var mistakeId = Id(await PostAsync(client, profilePath + "/accounts", Account(emptyId, "Cash Account", null)));
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(profilePath + "/accounts/" + mistakeId)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(profilePath + "/portfolios/" + emptyId)).StatusCode);
+    }
+
+    [Fact]
+    public async Task DeletingUser_DeletesEverythingOfTheirsAndNothingElse()
+    {
+        // Somebody else, with data of the same kinds: all of it must stay.
+        var neighbor = await factory.CreateSignedInClientAsync();
+        var neighborPath = await CreateProfileAsync(neighbor);
+        await CreateOneOfEverythingAsync(neighbor, neighborPath);
+        await neighbor.GetAsync("/profiles/0/accounts");
+        var neighborData = await neighbor.GetStringAsync(neighborPath + "/data?collections=custodians,portfolios,accounts,transactions,assets,asset-history,incomes,expenses,debts,goals");
+        var rowsBefore = await CountAllRowsAsync();
+
+        var client = await factory.CreateSignedInClientAsync();
+        await CreateOneOfEverythingAsync(client, await CreateProfileAsync(client));
+        await CreateOneOfEverythingAsync(client, "/profiles/" + Id(await PostAsync(client, "/profiles", new { name = "Family", mainCurrency = "EUR" })));
+        await client.PutAsJsonAsync("/preferences", new { currency = "CHF" });
+
+        // Without the right password nothing goes; the refusals are logged with the user's id.
+        Assert.Equal(HttpStatusCode.BadRequest, (await DeleteUserAsync(client, "wrong password here")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DeleteUserAsync(client, null)).StatusCode);
+        Assert.Equal(2, (await client.GetFromJsonAsync<JsonElement[]>("/profiles"))!.Length);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteUserAsync(client, "correct horse battery")).StatusCode);
+
+        Assert.Equal(rowsBefore, await CountAllRowsAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/profiles")).StatusCode);
+        Assert.Equal(neighborData, await neighbor.GetStringAsync(neighborPath + "/data?collections=custodians,portfolios,accounts,transactions,assets,asset-history,incomes,expenses,debts,goals"));
+    }
+
+    private static Task<HttpResponseMessage> DeleteUserAsync(HttpClient client, string? currentPassword) =>
+        client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/auth/me") { Content = JsonContent.Create(new { currentPassword }) });
+
     [Fact]
     public async Task OnceExpense_IsPaidInItsMonth()
     {
@@ -272,6 +368,15 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
         var weekly = await client.PostAsJsonAsync(expensesPath, Expense("weekly", null));
         Assert.Equal(HttpStatusCode.BadRequest, weekly.StatusCode);
         Assert.Contains("CK_Expenses_Frequency", await weekly.Content.ReadAsStringAsync());
+    }
+
+    // Of every table there is, so a table added later is counted too.
+    private async Task<string> CountAllRowsAsync()
+    {
+        await using var connection = new SqlConnection(factory.ConnectionString);
+        var tables = (await connection.QueryAsync<string>("SELECT name FROM sys.tables ORDER BY name")).ToList();
+        var counts = await connection.QueryAsync<string>(string.Join(" UNION ALL ", tables.Select(table => $"SELECT CONCAT('{table} ', COUNT(*)) FROM dbo.[{table}]")));
+        return string.Join(", ", counts);
     }
 
     private async Task<int> CountProfileDataRowsAsync()

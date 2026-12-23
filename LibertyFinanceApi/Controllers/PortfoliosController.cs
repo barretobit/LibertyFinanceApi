@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace LibertyFinanceApi.Controllers;
 
-/// <summary>Groups of accounts. Deleting one deletes its accounts with everything in them.</summary>
+/// <summary>Groups of accounts. One that has accounts, closed ones too, is not deleted (409): their history would go with it.</summary>
 [ApiController]
 [Authorize]
 [RequireOwnProfile]
@@ -31,6 +31,10 @@ public sealed class PortfoliosController(PortfolioStore store) : ControllerBase
     }
 
     [HttpDelete("{id:int}")]
-    public async Task<IActionResult> Delete(int profileId, int id) =>
-        await store.DeleteAsync(profileId, id) ? NoContent() : NotFound();
+    public async Task<IActionResult> Delete(int profileId, int id)
+    {
+        if (await store.HasAccountsAsync(profileId, id))
+            return Conflict(new ErrorResponse("This portfolio has accounts, also counting closed ones. Move them to another portfolio first."));
+        return await store.DeleteAsync(profileId, id) ? NoContent() : NotFound();
+    }
 }
