@@ -1,7 +1,7 @@
 namespace LibertyFinanceApi.Dtos;
 
 /// <summary>An item of a Tangible Asset or Real Estate account. Sold when SaleDate and SaleValue are set.</summary>
-public sealed record AssetDto
+public sealed record AssetDto : IProfileItem
 {
     public int? Id { get; init; }
     public required int AccountId { get; init; }

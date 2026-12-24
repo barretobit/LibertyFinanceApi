@@ -16,6 +16,8 @@ namespace LibertyFinanceApi.Controllers;
 [Route("profiles")]
 public sealed class ProfilesController(ProfileStore store, ProfileDataStore dataStore) : ControllerBase
 {
+    private const int MaximumProfiles = 10;
+
     [HttpGet]
     public async Task<IEnumerable<ProfileDto>> List() => await store.ListAsync(User.UserId());
 
@@ -40,6 +42,9 @@ public sealed class ProfilesController(ProfileStore store, ProfileDataStore data
     [HttpPost]
     public async Task<IActionResult> Create(ProfileDto profile)
     {
+        if ((await store.ListAsync(User.UserId())).Count() >= MaximumProfiles)
+            return Conflict(new ErrorResponse("You already have " + MaximumProfiles + " profiles, the most there can be."));
+
         var created = await store.CreateAsync(User.UserId(), profile);
         return Created(Request.Path + "/" + created.Id, created);
     }

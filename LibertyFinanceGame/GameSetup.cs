@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Threading.RateLimiting;
 using LibertyFinanceGame.Controllers;
 using LibertyFinanceGame.Data;
@@ -42,7 +41,9 @@ public static class GameSetup
         services.Configure<RateLimiterOptions>(options => options.AddPolicy(GameControllerBase.RateLimitPolicy, context =>
         {
             var requestsPerMinute = context.RequestServices.GetRequiredService<IConfiguration>().GetValue("RateLimiting:GameRequestsPerMinute", 120);
-            var player = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            // Per session key: who the player is, is only looked up for a request that may go on.
+            string? sessionKey = context.Request.Headers.Authorization;
+            var player = sessionKey ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             return RateLimitPartition.GetFixedWindowLimiter("game:" + player, _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = requestsPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0,

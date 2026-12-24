@@ -11,7 +11,7 @@ namespace LibertyFinanceApi.Dtos;
 /// null in a request keeps what is stored.
 /// DisabledOn: null = active; a disabled account is hidden, keeps its history and takes no new transactions.
 /// </summary>
-public sealed record AccountDto
+public sealed record AccountDto : IProfileItem
 {
     public int? Id { get; init; }
     public required int PortfolioId { get; init; }

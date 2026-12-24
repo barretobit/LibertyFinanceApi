@@ -31,6 +31,12 @@ public sealed class ScoreboardController(GameStore store, MarketData marketData,
 
     private sealed record Row(int GameId, int UserId, ScoreEntry Entry);
 
+    /// <summary>A game with its results in the period.</summary>
+    private sealed record Result(ScoreRow Score, int Days, decimal Return, decimal FreedomChange)
+    {
+        public bool IsTooYoung => Days < RankedAfterDays;
+    }
+
     [HttpGet]
     public async Task<ActionResult<ScoreboardResponse>> Get(CancellationToken cancellation, string level = "normal", string period = "start", string by = "return")
     {
@@ -57,20 +63,22 @@ public sealed class ScoreboardController(GameStore store, MarketData marketData,
 
     private async Task<List<Row>> RankAsync(string level, DateOnly? from, string by)
     {
-        var scores = (await store.ScoresAsync(level, from)).Select(score => (Score: score, Days: (score.LastDay - score.StartedOn).Days + 1,
-            Return: score.ReturnIndex / score.FirstReturnIndex - 1, Change: score.Freedom - score.FirstFreedom)).ToList();
-        var ordered = scores.OrderBy(entry => entry.Days < RankedAfterDays).ThenByDescending(entry => by == "return" ? entry.Return : entry.Change)
-            .ThenBy(entry => entry.Score.GameId).ToList();
-        var states = await store.StatesAsync(ordered.Take(Shown).Select(entry => entry.Score.GameId).ToList());
-        return ordered.Select((entry, index) =>
-        {
-            var state = states.GetValueOrDefault(entry.Score.GameId);
-            return new Row(entry.Score.GameId, entry.Score.UserId, new ScoreEntry(
-                entry.Days < RankedAfterDays ? null : index + 1, entry.Score.Nickname, false, entry.Score.City, DateOnly.FromDateTime(entry.Score.StartedOn), entry.Days, entry.Score.GamesStarted,
-                Math.Round(entry.Return, 4), entry.Score.Freedom, Math.Round(entry.Change, 4),
-                state?.Homes.OrderByDescending(home => home.Paid).FirstOrDefault()?.Type,
-                state?.Cars.Select(car => Array.Find(Catalog.Cars, model => model.Id == car.Model)).MaxBy(model => model?.Price)?.Id,
-                state?.Watches.Select(watch => Array.Find(Catalog.Watches, model => model.Id == watch.Model)).MaxBy(model => model?.Price)?.Id));
-        }).ToList();
+        var ranked = (await store.ScoresAsync(level, from))
+            .Select(score => new Result(score, (score.LastDay - score.StartedOn).Days + 1, score.ReturnIndex / score.FirstReturnIndex - 1, score.Freedom - score.FirstFreedom))
+            .OrderBy(result => result.IsTooYoung)
+            .ThenByDescending(result => by == "return" ? result.Return : result.FreedomChange)
+            .ThenBy(result => result.Score.GameId)
+            .ToList();
+        var states = await store.StatesAsync(ranked.Take(Shown).Select(result => result.Score.GameId).ToList());
+        return ranked.Select((result, index) => new Row(result.Score.GameId, result.Score.UserId,
+            EntryOf(result, result.IsTooYoung ? null : index + 1, states.GetValueOrDefault(result.Score.GameId)))).ToList();
     }
+
+    /// <summary>State: null for a game far down the list. The others show the best home, car and watch they have.</summary>
+    private static ScoreEntry EntryOf(Result result, int? rank, GameState? state) => new(
+        rank, result.Score.Nickname, IsYou: false, result.Score.City, DateOnly.FromDateTime(result.Score.StartedOn), result.Days, result.Score.GamesStarted,
+        Math.Round(result.Return, 4), result.Score.Freedom, Math.Round(result.FreedomChange, 4),
+        Home: state?.Homes.MaxBy(home => home.Paid)?.Type,
+        Car: state?.Cars.Select(car => Array.Find(Catalog.Cars, model => model.Id == car.Model)).MaxBy(model => model?.Price)?.Id,
+        Watch: state?.Watches.Select(watch => Array.Find(Catalog.Watches, model => model.Id == watch.Model)).MaxBy(model => model?.Price)?.Id);
 }

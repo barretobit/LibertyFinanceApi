@@ -15,16 +15,16 @@ public sealed class ProfileDataStore(DatabaseConnectionFactory connectionFactory
     // By the name the collection has in the URL: /profiles/{profileId}/{name}.
     private static readonly Dictionary<string, Collection> Collections = new()
     {
-        ["custodians"] = ListOf<CustodianDto>(CustodianStore.ListSql),
-        ["portfolios"] = ListOf<PortfolioDto>(PortfolioStore.ListSql),
-        ["accounts"] = ListOf<AccountDto>(AccountStore.ListSql),
-        ["transactions"] = ListOf<TransactionDto>(TransactionStore.ListSql),
-        ["assets"] = ListOf<AssetDto>(AssetStore.ListSql),
-        ["asset-history"] = ListOf<AssetHistoryDto>(AssetHistoryStore.ListSql),
-        ["incomes"] = ListOf<IncomeDto>(IncomeStore.ListSql),
-        ["expenses"] = ListOf<ExpenseDto>(ExpenseStore.ListSql),
-        ["debts"] = ListOf<DebtDto>(DebtStore.ListSql),
-        ["goals"] = new Collection(GoalStore.ListSql, async results => await GoalStore.ReadListAsync(results)),
+        ["custodians"] = ListOf<CustodianDto>(CustodianStore.Sql),
+        ["portfolios"] = ListOf<PortfolioDto>(PortfolioStore.Sql),
+        ["accounts"] = ListOf<AccountDto>(AccountStore.Sql),
+        ["transactions"] = ListOf<TransactionDto>(TransactionStore.Sql),
+        ["assets"] = ListOf<AssetDto>(AssetStore.Sql),
+        ["asset-history"] = ListOf<AssetHistoryDto>(AssetHistoryStore.Sql),
+        ["incomes"] = ListOf<IncomeDto>(IncomeStore.Sql),
+        ["expenses"] = ListOf<ExpenseDto>(ExpenseStore.Sql),
+        ["debts"] = ListOf<DebtDto>(DebtStore.Sql),
+        ["goals"] = new Collection(GoalStore.Sql.List, async results => await GoalStore.ReadListAsync(results)),
     };
 
     public static bool IsCollection(string name) => Collections.ContainsKey(name);
@@ -53,5 +53,5 @@ public sealed class ProfileDataStore(DatabaseConnectionFactory connectionFactory
         return new ProfileDataResponse(profile, lists);
     }
 
-    private static Collection ListOf<T>(string listSql) => new(listSql, async results => await results.ReadAsync<T>());
+    private static Collection ListOf<T>(ProfileItemSql sql) => new(sql.List, async results => await results.ReadAsync<T>());
 }

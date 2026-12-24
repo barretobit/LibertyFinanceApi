@@ -44,21 +44,7 @@ public sealed class MarketData(IMarketFeed feed, MarketStore store, TimeProvider
             var lastReady = LastReadyDay(await feed.LoadedAtAsync(cancellation), clock.GetUtcNow().UtcDateTime);
             if (latest is not null && lastReady <= latest.Day) return false;
 
-            // The last known day is read again: a price that changed since then shows a share split.
-            var from = latest?.Day ?? lastReady.AddDays(-FirstDays);
-            var symbols = await feed.SymbolsAsync(cancellation);
-            var types = symbols.ToDictionary(symbol => symbol.Symbol, symbol => symbol.Type);
-            var prices = (await feed.PricesAsync(from, lastReady, cancellation)).Where(price => types.ContainsKey(price.Symbol)).ToList();
-            if (prices.Count == 0) return false;
-            var firstNewDay = latest is null ? from : latest.Day.AddDays(1);
-            var firstNew = firstNewDay.ToDateTime(TimeOnly.MinValue);
-            var dividends = (await feed.DividendsAsync(latest is null ? from : latest.Day.AddDays(-LateDividendDays), cancellation))
-                .Where(dividend => dividend.Day <= lastReady.ToDateTime(TimeOnly.MinValue) && types.ContainsKey(dividend.Symbol))
-                .Select(dividend => dividend.Day >= firstNew ? dividend : dividend with { PaidOn = firstNew }).ToList();
-            var update = new MarketUpdate(
-                Enumerable.Range(0, lastReady.DayNumber - firstNewDay.DayNumber + 1).Select(firstNewDay.AddDays).ToList(), symbols,
-                prices.Where(price => price.Day >= firstNew).ToList(), latest is null ? [] : FindSplits(latest, prices, types), dividends);
-
+            if (await ReadUpdateAsync(latest, lastReady, cancellation) is not { } update) return false;
             await store.AddAsync(update, cancellation);
             await store.RemoveBeforeAsync(lastReady.AddDays(-KeptDays), cancellation);
             history = MarketHistory.From(await store.ReadAsync(cancellation));
@@ -69,6 +55,29 @@ public sealed class MarketData(IMarketFeed feed, MarketStore store, TimeProvider
         {
             updating.Release();
         }
+    }
+
+    /// <summary>What the feed has on the days after the latest one, until the last ready one. Null when it has no prices.</summary>
+    private async Task<MarketUpdate?> ReadUpdateAsync(Engine.Market? latest, DateOnly lastReady, CancellationToken cancellation)
+    {
+        var symbols = await feed.SymbolsAsync(cancellation);
+        var types = symbols.ToDictionary(symbol => symbol.Symbol, symbol => symbol.Type);
+
+        // The last known day is read again: a price that changed since then shows a share split.
+        var from = latest?.Day ?? lastReady.AddDays(-FirstDays);
+        var prices = (await feed.PricesAsync(from, lastReady, cancellation)).Where(price => types.ContainsKey(price.Symbol)).ToList();
+        if (prices.Count == 0) return null;
+
+        // A dividend that came late is paid on the first new day.
+        var firstNewDay = latest is null ? from : latest.Day.AddDays(1);
+        var firstNew = firstNewDay.ToDateTime(TimeOnly.MinValue);
+        var dividends = (await feed.DividendsAsync(latest is null ? from : latest.Day.AddDays(-LateDividendDays), cancellation))
+            .Where(dividend => dividend.Day <= lastReady.ToDateTime(TimeOnly.MinValue) && types.ContainsKey(dividend.Symbol))
+            .Select(dividend => dividend.Day >= firstNew ? dividend : dividend with { PaidOn = firstNew }).ToList();
+
+        var newDays = Enumerable.Range(0, lastReady.DayNumber - firstNewDay.DayNumber + 1).Select(firstNewDay.AddDays).ToList();
+        var newPrices = prices.Where(price => price.Day >= firstNew).ToList();
+        return new MarketUpdate(newDays, symbols, newPrices, latest is null ? [] : FindSplits(latest, prices, types), dividends);
     }
 
     /// <summary>The last day whose exchanges had all closed when the feed collected its data.</summary>

@@ -6,7 +6,7 @@ namespace LibertyFinanceApi.Dtos;
 /// stock and ETF trades with Symbol (a Randata symbol). Quantity is grams or shares; UnitPrice
 /// is per gram or share, in the account's currency.
 /// </summary>
-public sealed record TransactionDto
+public sealed record TransactionDto : IProfileItem
 {
     public int? Id { get; init; }
     public required int AccountId { get; init; }

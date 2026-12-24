@@ -71,8 +71,7 @@ public sealed class GameService(GameStore store, MarketData marketData, ILiveQuo
         if (state.Bankrupt) return (game, changed);
 
         var live = await LivePricesAsync(state, game.Market, symbol, cancellation);
-        var liveMarket = game.Market.With(live.Quotes.ToDictionary(entry => entry.Key, entry => entry.Value.Price), live.Dollars.ToDictionary(entry => entry.Key, entry => entry.Value.Price));
-        var current = new Game(state, liveMarket, Now);
+        var current = new Game(state, game.Market.With(PricesOf(live.Quotes), PricesOf(live.Dollars)), Now);
         current.Entries.AddRange(game.Entries);
         current.Snapshots.AddRange(game.Snapshots);
         var entries = current.Entries.Count;
@@ -85,11 +84,16 @@ public sealed class GameService(GameStore store, MarketData marketData, ILiveQuo
     /// <summary>The live prices of what the game holds and waits for. Only prices made after the last settled close count.</summary>
     private async Task<LivePrices> LivePricesAsync(GameState state, Market market, string? symbol, CancellationToken cancellation)
     {
-        var symbols = state.Positions.Concat(state.Shorts).Select(position => position.Symbol).Concat(state.Options.Select(option => option.Symbol))
-            .Concat(state.Orders.Where(order => order.Side is not OrderSide.Exchange).Select(order => order.Symbol))
-            .Concat(symbol is not null && market.Assets.ContainsKey(symbol) ? [symbol] : []).Distinct().ToList();
-        var currencies = symbols.Select(symbol => market.Assets[symbol].Currency).Concat(state.Cash.Keys).Append(state.Currency).Append(Cities.Get(state.City).Currency)
-            .Concat(state.Orders.Where(order => order.Side is OrderSide.Exchange).SelectMany(order => new[] { order.Symbol, order.ToCurrency! })).Distinct().ToList();
+        var exchanges = state.Orders.Where(order => order.Side is OrderSide.Exchange).ToList();
+        IEnumerable<string> held = [.. state.Positions.Select(position => position.Symbol), .. state.Shorts.Select(position => position.Symbol), .. state.Options.Select(option => option.Symbol)];
+        IEnumerable<string> waitedFor = state.Orders.Where(order => order.Side is not OrderSide.Exchange).Select(order => order.Symbol);
+        IEnumerable<string> askedFor = symbol is not null && market.Assets.ContainsKey(symbol) ? [symbol] : [];
+        var symbols = held.Concat(waitedFor).Concat(askedFor).Distinct().ToList();
+
+        IEnumerable<string> ofTheGame = [.. state.Cash.Keys, state.Currency, Cities.Get(state.City).Currency];
+        var currencies = symbols.Select(symbol => market.Assets[symbol].Currency).Concat(ofTheGame)
+            .Concat(exchanges.SelectMany(order => new[] { order.Symbol, order.ToCurrency! })).Distinct().ToList();
+
         return Usable(await liveQuotes.GetAsync(symbols, currencies, cancellation), market);
     }
 
@@ -122,8 +126,10 @@ public sealed class GameService(GameStore store, MarketData marketData, ILiveQuo
         if (await OpenAsync(userId, gameId, cancellation) is not { } game) return null;
         if (!game.Market.Assets.ContainsKey(symbol)) return game;
         var live = await LivePricesAsync([symbol], cancellation);
-        return new Game(GameStore.Deserialize(GameStore.Serialize(game.State)), game.Market.With(live.Quotes.ToDictionary(entry => entry.Key, entry => entry.Value.Price), new Dictionary<string, decimal>()), Now);
+        return new Game(GameStore.Deserialize(GameStore.Serialize(game.State)), game.Market.With(PricesOf(live.Quotes), new Dictionary<string, decimal>()), Now);
     }
+
+    private static Dictionary<string, decimal> PricesOf(IReadOnlyDictionary<string, Quote> quotes) => quotes.ToDictionary(entry => entry.Key, entry => entry.Value.Price);
 
     /// <summary>For the background: settles every running game, and fills waiting orders.</summary>
     public async Task SettleAllAsync(Action<int, Exception> onError, CancellationToken cancellation)

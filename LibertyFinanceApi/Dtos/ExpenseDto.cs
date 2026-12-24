@@ -5,7 +5,7 @@ namespace LibertyFinanceApi.Dtos;
 /// PaymentMonth (1 to 12): none for monthly, optional for yearly (none: spread over the year),
 /// required for once.
 /// </summary>
-public sealed record ExpenseDto
+public sealed record ExpenseDto : IProfileItem
 {
     public int? Id { get; init; }
     public required int Year { get; init; }

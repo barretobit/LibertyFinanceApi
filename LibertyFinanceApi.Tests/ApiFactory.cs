@@ -53,7 +53,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:LibertyFinance"] = ConnectionString,
-            ["RateLimiting:AuthRequestsPerMinute"] = "1000",
+            // All tests of a class count as one client: only the tests of the limits set lower ones.
+            ["RateLimiting:RequestsPerMinute"] = "100000",
+            ["RateLimiting:WritesPerMinute"] = "100000",
+            ["RateLimiting:AuthRequestsPerMinute"] = "100000",
+            ["RateLimiting:RegistrationsPerHour"] = "100000",
+            // The tests write the waiting requests themselves, and nobody looks up where they came from.
+            ["RequestLog:Worker"] = "false",
+            ["RequestLog:Locations"] = "false",
             // Nothing of the game asks the internet for prices during the tests.
             ["Game:Worker"] = "false",
             ["Game:LiveQuotes"] = "false",

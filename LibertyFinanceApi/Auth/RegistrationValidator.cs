@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace LibertyFinanceApi.Auth;
 
-/// <summary>Checks sign-up input, and the same values when they change later. Values arrive already trimmed and, for email and username, lowercased.</summary>
+/// <summary>Checks sign-up input, and the same values when they change later.</summary>
 public static partial class RegistrationValidator
 {
     public const int MaximumNameLength = 100;
@@ -16,9 +16,9 @@ public static partial class RegistrationValidator
     [GeneratedRegex("^[a-z0-9_.-]{3,32}$")]
     private static partial Regex UsernamePattern();
 
-    public static Dictionary<string, string[]> Validate(string name, string email, string username, string password)
+    public static Dictionary<string, string[]> Validate(UserDetails details, string password)
     {
-        var errors = ValidateDetails(name, email, username);
+        var errors = ValidateDetails(details);
         if (!IsPassword(password)) errors["password"] = [PasswordMessage];
         return errors;
     }
@@ -27,8 +27,9 @@ public static partial class RegistrationValidator
 
     public static bool IsPassword(string password) => password.Length is >= MinimumPasswordLength and <= MaximumPasswordLength;
 
-    public static Dictionary<string, string[]> ValidateDetails(string name, string email, string username)
+    public static Dictionary<string, string[]> ValidateDetails(UserDetails details)
     {
+        var (name, email, username) = details;
         var errors = new Dictionary<string, string[]>();
 
         if (name.Length == 0 || name.Length > MaximumNameLength)

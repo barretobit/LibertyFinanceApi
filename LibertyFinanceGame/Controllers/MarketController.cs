@@ -23,15 +23,24 @@ public sealed class MarketController(MarketData marketData, GameService games, T
     public async Task<ActionResult<MarketResponse>> Get(CancellationToken cancellation)
     {
         if ((await marketData.GetAsync(cancellation)).Latest is not { } market) return NotFound(new GameError("The market data is not there yet. Try again in a few minutes."));
-        return new MarketResponse(market.Day, market.Dollars, market.Assets.Values
+        var assets = market.Assets.Values
             .Where(asset => market.Prices.ContainsKey(asset.Symbol) && !Broker.NotTradable.Contains(asset.Symbol))
-            .OrderBy(asset => asset.Symbol, StringComparer.Ordinal).Select(asset =>
-            {
-                var commission = Broker.CommissionOf(asset.Type, asset.Currency);
-                return new MarketAsset(asset.Symbol, asset.Name, asset.Type, asset.Currency, asset.Exchange.Name, market.Prices[asset.Symbol], market.PreviousPriceOf(asset.Symbol),
-                    market.Volatilities.TryGetValue(asset.Symbol, out var volatility) ? volatility : null, Broker.HasOptions(asset.Symbol, asset.Type), asset.Type is AssetType.Stock or AssetType.Etf,
-                    TradingHours.IsOpen(asset, Now), asset.Exchange.Opens, asset.Exchange.Closes, commission.Rate, commission.Minimum, asset.Exchange.BuyTax, asset.Exchange.SellTax);
-            }).ToList());
+            .OrderBy(asset => asset.Symbol, StringComparer.Ordinal)
+            .Select(asset => Describe(asset, market));
+        return new MarketResponse(market.Day, market.Dollars, assets.ToList());
+    }
+
+    private MarketAsset Describe(Asset asset, Market market)
+    {
+        var commission = Broker.CommissionOf(asset.Type, asset.Currency);
+        return new MarketAsset(
+            asset.Symbol, asset.Name, asset.Type, asset.Currency, asset.Exchange.Name,
+            market.Prices[asset.Symbol], market.PreviousPriceOf(asset.Symbol),
+            Volatility: market.Volatilities.TryGetValue(asset.Symbol, out var volatility) ? volatility : null,
+            HasOptions: Broker.HasOptions(asset.Symbol, asset.Type),
+            CanBeShort: asset.Type is AssetType.Stock or AssetType.Etf,
+            IsOpen: TradingHours.IsOpen(asset, Now),
+            asset.Exchange.Opens, asset.Exchange.Closes, commission.Rate, commission.Minimum, asset.Exchange.BuyTax, asset.Exchange.SellTax);
     }
 
     /// <summary>Live prices for a few symbols, separated by commas. Without an answer from the live source the list is empty.</summary>

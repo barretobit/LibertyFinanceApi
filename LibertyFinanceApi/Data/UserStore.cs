@@ -1,4 +1,5 @@
 using Dapper;
+using LibertyFinanceApi.Auth;
 using Microsoft.Data.SqlClient;
 
 namespace LibertyFinanceApi.Data;
@@ -13,47 +14,28 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeP
     private const int UniqueConstraintViolation = 2627;
     private const int UniqueIndexViolation = 2601;
 
-    public async Task<User?> FindByIdAsync(int id)
-    {
-        await using var connection = connectionFactory.Create();
-        return await connection.QuerySingleOrDefaultAsync<User>(
-            """
-            SELECT Id, Name, Email, Username, PasswordHash, CreatedAt, LastLoginAt, FailedLoginCount, LockedUntil
-            FROM dbo.Users
-            WHERE Id = @Id
-            """,
-            new { Id = id });
-    }
+    public Task<User?> FindByIdAsync(int id) => FindAsync("Id = @Value", id);
 
-    public async Task<User?> FindByEmailAsync(string email)
-    {
-        await using var connection = connectionFactory.Create();
-        return await connection.QuerySingleOrDefaultAsync<User>(
-            """
-            SELECT Id, Name, Email, Username, PasswordHash, CreatedAt, LastLoginAt, FailedLoginCount, LockedUntil
-            FROM dbo.Users
-            WHERE Email = @Email
-            """,
-            new { Email = email });
-    }
+    /// <summary>Login: an email, or else a username, which never has an "@".</summary>
+    public Task<User?> FindByLoginAsync(string login) => FindAsync(login.Contains('@') ? "Email = @Value" : "Username = @Value", login);
 
-    public async Task<User?> FindByUsernameAsync(string username)
+    private async Task<User?> FindAsync(string condition, object value)
     {
         await using var connection = connectionFactory.Create();
         return await connection.QuerySingleOrDefaultAsync<User>(
-            """
+            $"""
             SELECT Id, Name, Email, Username, PasswordHash, CreatedAt, LastLoginAt, FailedLoginCount, LockedUntil
             FROM dbo.Users
-            WHERE Username = @Username
+            WHERE {condition}
             """,
-            new { Username = username });
+            new { Value = value });
     }
 
     /// <summary>
     /// Inserts a user. The unique constraints decide duplicates, so two sign-ups
     /// racing for the same email or username cannot both succeed.
     /// </summary>
-    public async Task<User> CreateAsync(string name, string email, string username, string passwordHash)
+    public async Task<User> CreateAsync(UserDetails details, string passwordHash)
     {
         await using var connection = connectionFactory.Create();
         try
@@ -65,7 +47,7 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeP
                        INSERTED.CreatedAt, INSERTED.LastLoginAt, INSERTED.FailedLoginCount, INSERTED.LockedUntil
                 VALUES (@Name, @Email, @Username, @PasswordHash, @Now, @Now)
                 """,
-                new { Name = name, Email = email, Username = username, PasswordHash = passwordHash, Now = clock.GetUtcNow().UtcDateTime });
+                new { details.Name, details.Email, details.Username, PasswordHash = passwordHash, Now = clock.GetUtcNow().UtcDateTime });
         }
         catch (SqlException exception) when (exception.Number is UniqueConstraintViolation or UniqueIndexViolation)
         {
@@ -113,14 +95,14 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeP
     }
 
     /// <summary>Sets name, email and username. The unique constraints decide duplicates, as in CreateAsync.</summary>
-    public async Task UpdateDetailsAsync(int id, string name, string email, string username)
+    public async Task UpdateDetailsAsync(int id, UserDetails details)
     {
         await using var connection = connectionFactory.Create();
         try
         {
             await connection.ExecuteAsync(
                 "UPDATE dbo.Users SET Name = @Name, Email = @Email, Username = @Username, UpdatedAt = @Now WHERE Id = @Id",
-                new { Id = id, Name = name, Email = email, Username = username, Now = clock.GetUtcNow().UtcDateTime });
+                new { Id = id, details.Name, details.Email, details.Username, Now = clock.GetUtcNow().UtcDateTime });
         }
         catch (SqlException exception) when (exception.Number is UniqueConstraintViolation or UniqueIndexViolation)
         {
@@ -131,7 +113,7 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeP
 
     /// <summary>
     /// Deletes the user with everything of theirs: sessions, profiles and all in them go with the
-    /// Users row (ON DELETE CASCADE), the logs by their UserId. All or nothing, and for good.
+    /// Users row (ON DELETE CASCADE), the logs and requests by their UserId. All or nothing, and for good.
     /// </summary>
     public async Task DeleteAsync(int id)
     {
@@ -141,6 +123,7 @@ public sealed class UserStore(DatabaseConnectionFactory connectionFactory, TimeP
             SET XACT_ABORT ON;
             BEGIN TRANSACTION;
             DELETE FROM dbo.Logs WHERE UserId = @Id;
+            DELETE FROM dbo.Requests WHERE UserId = @Id;
             DELETE FROM dbo.Users WHERE Id = @Id;
             COMMIT TRANSACTION;
             """,

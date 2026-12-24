@@ -18,6 +18,7 @@ public sealed partial class DatabaseRuleExceptionFilter : IExceptionFilter
     private const int UniqueIndexViolation = 2601;
     private const int TextTooLong = 2628;
     private const int NumberTooLarge = 8115;
+    private const int WholeNumberTooLarge = 220;
 
     public void OnException(ExceptionContext context)
     {
@@ -29,7 +30,7 @@ public sealed partial class DatabaseRuleExceptionFilter : IExceptionFilter
             ConstraintConflict => new BadRequestObjectResult(new ErrorResponse("Breaks rule " + rule + ".")),
             UniqueConstraintViolation or UniqueIndexViolation => new ConflictObjectResult(new ErrorResponse("Already exists (" + rule + ").")),
             TextTooLong => new BadRequestObjectResult(new ErrorResponse("A text is too long.")),
-            NumberTooLarge => new BadRequestObjectResult(new ErrorResponse("A number is too large.")),
+            NumberTooLarge or WholeNumberTooLarge => new BadRequestObjectResult(new ErrorResponse("A number is too large.")),
             _ => null,
         };
         context.ExceptionHandled = context.Result is not null;

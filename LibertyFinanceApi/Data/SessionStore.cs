@@ -61,6 +61,13 @@ public sealed class SessionStore(DatabaseConnectionFactory connectionFactory, Ti
         return session;
     }
 
+    /// <summary>Removes the sessions that expired, of every user.</summary>
+    public async Task DeleteExpiredAsync()
+    {
+        await using var connection = connectionFactory.Create();
+        await connection.ExecuteAsync("DELETE FROM dbo.Sessions WHERE ExpiresAt <= @Now", new { Now = clock.GetUtcNow().UtcDateTime });
+    }
+
     public async Task DeleteAsync(int sessionId)
     {
         await using var connection = connectionFactory.Create();

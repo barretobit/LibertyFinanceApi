@@ -1,7 +1,7 @@
 namespace LibertyFinanceApi.Dtos;
 
 /// <summary>A group of accounts.</summary>
-public sealed record PortfolioDto
+public sealed record PortfolioDto : IProfileItem
 {
     public int? Id { get; init; }
     public required string Name { get; init; }

@@ -1,7 +1,7 @@
 namespace LibertyFinanceApi.Dtos;
 
 /// <summary>Money owed between the user and a person. Direction 'owe' = the user owes Person; 'owed' = Person owes the user.</summary>
-public sealed record DebtDto
+public sealed record DebtDto : IProfileItem
 {
     public int? Id { get; init; }
     public required string Description { get; init; }
