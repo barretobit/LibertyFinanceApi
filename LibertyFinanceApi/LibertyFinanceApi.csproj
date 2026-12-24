@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Raise with every API change. GET / shows it, with the git commit of the build. -->
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <!-- Publish only English resources: skips 13 SqlClient translation folders. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
@@ -14,6 +14,10 @@
     <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LibertyFinanceGame\LibertyFinanceGame.csproj" />
   </ItemGroup>
 
 </Project>

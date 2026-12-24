@@ -374,8 +374,8 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
     private async Task<string> CountAllRowsAsync()
     {
         await using var connection = new SqlConnection(factory.ConnectionString);
-        var tables = (await connection.QueryAsync<string>("SELECT name FROM sys.tables ORDER BY name")).ToList();
-        var counts = await connection.QueryAsync<string>(string.Join(" UNION ALL ", tables.Select(table => $"SELECT CONCAT('{table} ', COUNT(*)) FROM dbo.[{table}]")));
+        var tables = (await connection.QueryAsync<string>("SELECT CONCAT(SCHEMA_NAME(schema_id), '.', name) FROM sys.tables ORDER BY name")).ToList();
+        var counts = await connection.QueryAsync<string>(string.Join(" UNION ALL ", tables.Select(table => $"SELECT CONCAT('{table} ', COUNT(*)) FROM {table}")));
         return string.Join(", ", counts);
     }
 

@@ -4,6 +4,7 @@ using LibertyFinanceApi.Controllers;
 using LibertyFinanceApi.Data;
 using LibertyFinanceApi.Filters;
 using LibertyFinanceApi.Middleware;
+using LibertyFinanceGame;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 
@@ -78,6 +79,9 @@ builder.Services.AddRateLimiter(options =>
         });
     });
 });
+
+// The game under /game: its own project, tables and rules. It only gets to know who is signed in.
+builder.Services.AddGame();
 
 // Lists of transactions shrink to a fraction of their size. Safe over HTTPS here: the session key
 // travels in a header no other website can make the browser send.

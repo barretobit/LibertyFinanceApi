@@ -51,10 +51,12 @@ public sealed class DatabaseBackupTests(ApiFactory factory) : IClassFixture<ApiF
     private static async Task<Dictionary<string, string?>> ReadRowsAsync(SqlConnection connection)
     {
         var rows = new Dictionary<string, string?>();
-        foreach (var table in (await connection.QueryAsync<string>("SELECT name FROM sys.tables ORDER BY name")).ToList())
+        // dbo tables by their name alone; the game's tables with their schema.
+        foreach (var (schema, table) in (await connection.QueryAsync<(string, string)>("SELECT SCHEMA_NAME(schema_id), name FROM sys.tables ORDER BY name")).ToList())
         {
-            rows[table] = string.Concat(await connection.QueryAsync<string>($"SELECT * FROM dbo.[{table}] ORDER BY 1, 2 FOR JSON PATH, INCLUDE_NULL_VALUES"));
-            rows[table + " next id"] = await connection.ExecuteScalarAsync<string?>("SELECT CONVERT(VARCHAR(40), IDENT_CURRENT(@Table))", new { Table = "dbo." + table });
+            var key = schema == "dbo" ? table : schema + "." + table;
+            rows[key] = string.Concat(await connection.QueryAsync<string>($"SELECT * FROM [{schema}].[{table}] ORDER BY 1, 2 FOR JSON PATH, INCLUDE_NULL_VALUES"));
+            rows[key + " next id"] = await connection.ExecuteScalarAsync<string?>("SELECT CONVERT(VARCHAR(40), IDENT_CURRENT(@Table))", new { Table = schema + "." + table });
         }
         return rows;
     }

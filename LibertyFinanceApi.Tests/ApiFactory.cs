@@ -54,6 +54,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         {
             ["ConnectionStrings:LibertyFinance"] = ConnectionString,
             ["RateLimiting:AuthRequestsPerMinute"] = "1000",
+            // Nothing of the game asks the internet for prices during the tests.
+            ["Game:Worker"] = "false",
+            ["Game:LiveQuotes"] = "false",
         }));
     }
 
