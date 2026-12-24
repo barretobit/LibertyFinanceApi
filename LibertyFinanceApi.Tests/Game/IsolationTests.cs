@@ -48,4 +48,11 @@ public sealed partial class IsolationTests
         var references = Regex.Matches(script, @"REFERENCES\s+(\S+)").Select(match => match.Groups[1].Value).Distinct().Order();
         Assert.Equal(["dbo.Users", "game.Games"], references);
     }
+
+    [Fact]
+    public void StylesOfAccountAndGame_ShareNothingButTheUser()
+    {
+        var script = File.ReadAllText(Path.Combine(Root, "sql", "010-styles.sql"));
+        Assert.Equal(["dbo.Users", "dbo.Users"], Regex.Matches(script, @"REFERENCES\s+(\S+)").Select(match => match.Groups[1].Value));
+    }
 }

@@ -71,6 +71,7 @@ Only `GET /`, `/auth/register`, `/auth/login` and `/auth/logout` work without a 
 | Game requests per player | 120 a minute | `RateLimiting:GameRequestsPerMinute` |
 | Wrong passwords per user | 5, then 15 minutes locked | `PasswordService` |
 | Size of a request | 256 KB | `ControllerSetup` |
+| Size of a style | 4,000 characters | `StyleController`, one in each project |
 | Profiles per user | 10 | `ProfilesController` |
 | Rows per list of a profile | 1,000; incomes, expenses and asset history 5,000; transactions 20,000 | `MaximumRows` in the store |
 | `Requests` rows | 10,000 a day, kept 90 days | `RequestStore` |
@@ -84,11 +85,22 @@ A client is an IP address, or a /64 network for IPv6. Too many requests are answ
 - `backup-database.bat` writes a full backup into `backups/` (git ignores it): one `.sql` file with the tables and every row as an `INSERT`. It only reads the database. The file holds everybody's data, so keep it private.
 - To restore: create a new, empty database and execute the whole file on it, as one query. It is all or nothing, and refuses a database that already has tables. Then put the new connection string in `LibertyFinanceApi/appsettings.Production.json` and run `deploy.bat`.
 
+## Styles
+
+How a user likes Max is saved twice: once for their account, once for the game.
+
+| Address | Table | What Max keeps there |
+| --- | --- | --- |
+| `/style` | `dbo.Styles` | The settings of the account: look, reading and layout, numbers, dashboard. The same for all profiles |
+| `/game/style` | `game.Styles` | The settings of the game: the same choices, but the place of the order ticket instead of the dashboard |
+
+`GET` answers the JSON object that was saved last, or `{}` when there is none. `PUT` replaces the whole object and answers 204. Max knows which choices there are, so a new one needs no change here. `/preferences` still holds the choices of the old website.
+
 ## The game
 
 `LibertyFinanceGame/` holds VAULTY, the game in Max: rules, prices, results and the scoreboard. It is a project of its own so that it stays apart from the profiles.
 
-- It has its own tables in the schema `game` (`sql/008-game.sql`). The only thing it shares with the rest is the user a game belongs to. No endpoint outside `/game` reads its tables, and it reads no table of the profiles.
+- It has its own tables in the schema `game` (`sql/008-game.sql` and `sql/010-styles.sql`). The only thing it shares with the rest is the user a game belongs to. No endpoint outside `/game` reads its tables, and it reads no table of the profiles.
 - The pages send wishes only ("buy 10 AAPL"). Prices, times, costs and results are worked out here, and every action carries an id so that one sent twice counts once.
 - `Rules/` has the figures: cities, levels, broker, cars and watches. `Engine/` plays a game without a database or a clock (`Game.Orders.cs` places orders, `Game.Fills.cs` fills them, `Game.Days.cs` closes a day), `Markets/` gets the prices (daily from Randata, live quotes from Yahoo), and `Data/` reads and writes the tables.
 - `GameWorker` fetches prices and settles the days while the API runs. When the host slept, a game catches up day by day once it is opened.

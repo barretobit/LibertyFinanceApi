@@ -91,10 +91,10 @@ public sealed class GameApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
     public async Task EveryEndpoint_NeedsASession()
     {
         var client = server.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
-        foreach (var path in new[] { "/game/rules", "/game/player", "/game/games", "/game/games/1", "/game/market", "/game/market/quotes?symbols=AAPL", "/game/scoreboard" })
+        foreach (var path in new[] { "/game/rules", "/game/player", "/game/games", "/game/games/1", "/game/market", "/game/market/quotes?symbols=AAPL", "/game/scoreboard", "/game/style" })
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(path)).StatusCode);
         var controllers = typeof(GameSetup).Assembly.GetTypes().Where(type => typeof(ControllerBase).IsAssignableFrom(type) && !type.IsAbstract).ToList();
-        Assert.Equal(5, controllers.Count);
+        Assert.Equal(6, controllers.Count);
         Assert.All(controllers, type => Assert.True(typeof(GameControllerBase).IsAssignableFrom(type)));
     }
 

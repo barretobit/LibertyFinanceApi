@@ -29,6 +29,7 @@ public static class DataSetup
         services.AddSingleton<DatabaseConnectionFactory>();
 
         services.AddScoped<UserStore>();
+        services.AddScoped<StyleStore>();
         services.AddScoped<SessionStore>();
         services.AddScoped<ProfileStore>();
         services.AddScoped<ProfileDataStore>();

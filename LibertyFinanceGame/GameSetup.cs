@@ -21,6 +21,7 @@ public static class GameSetup
         services.AddSingleton<MarketData>();
         services.AddScoped<GameStore>();
         services.AddScoped<PlayerStore>();
+        services.AddScoped<StyleStore>();
         services.AddScoped<GameService>();
         services.AddHostedService<GameWorker>();
 

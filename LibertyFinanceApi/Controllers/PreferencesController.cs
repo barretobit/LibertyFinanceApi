@@ -10,6 +10,7 @@ namespace LibertyFinanceApi.Controllers;
 /// <summary>
 /// /preferences: the signed-in user's UI choices (accent color, corner radius, Wall Street
 /// currency, metal unit), kept as one JSON object that the website reads and writes whole.
+/// These are the choices of the old website: Max has its own in /style.
 /// </summary>
 [ApiController]
 [Authorize]

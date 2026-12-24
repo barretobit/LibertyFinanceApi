@@ -232,10 +232,12 @@ ORDER BY f.name, k.constraint_column_id
         $tableColumns = $columns.Select('object_id = ' + $table.object_id, 'column_id')
         $columnList = ($tableColumns | ForEach-Object { ConvertTo-QuotedName $_.name }) -join ', '
         $rows = Read-Rows ('SELECT ' + $columnList + ' FROM ' + $tableName + $(if ($hasIdentity) { ' ORDER BY ' + (ConvertTo-QuotedName $table.identity_column) } else { '' }))
-        $rowCounts[$table.name] = $rows.Rows.Count
+        # Two schemas can each have a table of the same name.
+        $displayName = $(if ($table.schema_name -eq 'dbo') { '' } else { $table.schema_name + '.' }) + $table.name
+        $rowCounts[$displayName] = $rows.Rows.Count
 
         Add-Line
-        Add-Line ('-- ' + $table.name + ': ' + $rows.Rows.Count + ' rows')
+        Add-Line ('-- ' + $displayName + ': ' + $rows.Rows.Count + ' rows')
         if ($rows.Rows.Count -gt 0) {
             if ($hasIdentity) { Add-Line ('SET IDENTITY_INSERT ' + $tableName + ' ON;') }
             for ($index = 0; $index -lt $rows.Rows.Count; $index++) {
@@ -272,9 +274,10 @@ ORDER BY f.name, k.constraint_column_id
     }
 
     Add-Line
-    foreach ($foreignKey in ($foreignKeyColumns.Rows | Group-Object name)) {
+    # Not by name: two schemas can each have a foreign key of the same name.
+    foreach ($foreignKey in ($foreignKeyColumns.Rows | Group-Object object_id)) {
         $first = $foreignKey.Group[0]
-        $text = 'ALTER TABLE ' + (ConvertTo-QuotedName $first.schema_name) + '.' + (ConvertTo-QuotedName $first.table_name) + ' WITH CHECK ADD CONSTRAINT ' + (ConvertTo-QuotedName $foreignKey.Name)
+        $text = 'ALTER TABLE ' + (ConvertTo-QuotedName $first.schema_name) + '.' + (ConvertTo-QuotedName $first.table_name) + ' WITH CHECK ADD CONSTRAINT ' + (ConvertTo-QuotedName $first.name)
         $text += ' FOREIGN KEY (' + (($foreignKey.Group | ForEach-Object { ConvertTo-QuotedName $_.column_name }) -join ', ') + ')'
         $text += ' REFERENCES ' + (ConvertTo-QuotedName $first.referenced_schema) + '.' + (ConvertTo-QuotedName $first.referenced_table)
         $text += ' (' + (($foreignKey.Group | ForEach-Object { ConvertTo-QuotedName $_.referenced_column }) -join ', ') + ')'

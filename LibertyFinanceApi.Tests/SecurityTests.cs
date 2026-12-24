@@ -47,6 +47,7 @@ public sealed class SecurityTests(ApiFactory factory) : IClassFixture<ApiFactory
     [InlineData("/profiles")]
     [InlineData("/profiles/1/accounts")]
     [InlineData("/preferences")]
+    [InlineData("/style")]
     [InlineData("/game/player")]
     [InlineData("/no-such-address")]
     public async Task WithoutSession_EverythingElseAnswers401(string path)

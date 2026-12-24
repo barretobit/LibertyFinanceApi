@@ -72,6 +72,9 @@ public sealed class DatabaseBackupTests(ApiFactory factory) : IClassFixture<ApiF
             var custodian = await client.PostAsJsonAsync(profile.Headers.Location + "/custodians", new { name = "Bank", notes });
             custodian.EnsureSuccessStatusCode();
         }
+        // Two tables of the same name, each in its own schema.
+        (await client.PutAsJsonAsync("/style", new { theme = "dark" })).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync("/game/style", new { surface = "onyx" })).EnsureSuccessStatusCode();
         await using var source = new SqlConnection(factory.ConnectionString);
         await source.ExecuteAsync(
             """
@@ -101,6 +104,8 @@ public sealed class DatabaseBackupTests(ApiFactory factory) : IClassFixture<ApiF
             var expected = await ReadRowsAsync(source);
             var actual = await ReadRowsAsync(restored);
             Assert.Contains("日本", expected["Custodians"]);
+            Assert.Contains("dark", expected["Styles"]);
+            Assert.Contains("onyx", expected["game.Styles"]);
             // A used and now empty table: SQL Server says its next id itself, not the last one given.
             Assert.Equal(1, int.Parse(expected["Debts next id"]!));
             Assert.Equal(2, int.Parse(actual["Debts next id"]!));
