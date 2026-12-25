@@ -13,6 +13,7 @@ Built with ASP.NET Core (.NET 10) controllers, SQL Server and Dapper.
 | `Controllers/` | One per address. `ProfileItemsController` does list, create, update and delete for all ten lists of a profile; the controllers that inherit it hold only their own rules |
 | `Data/` | One store per table, with its SQL. `ProfileItemStore` runs the SQL of the ten lists |
 | `Dtos/` | The JSON that comes in and goes out |
+| `Rules/` | What the database cannot check by itself: a trade of stocks or funds and its fee |
 | `Auth/` | Passwords, session keys and the rules for a new user |
 | `Filters/` | 404 for another user's profile, 400 or 409 for data that breaks a rule of the database |
 | `Middleware/`, `Monitoring/` | The `Requests` and `Logs` tables: who called, from where, and what went wrong |

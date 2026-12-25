@@ -6,7 +6,9 @@ namespace LibertyFinanceApi.Dtos;
 /// Opening*: where the app starts tracking the account. OpeningValue is what it already held on
 /// OpeningDate, never counted as money put in; OpeningCostBasis is the part of it that was the
 /// user's own money (null = all of it); OpeningQuantity is metal grams.
-/// AutomaticValues: worth what it holds times the market price, so it takes buys and sells only.
+/// AutomaticValues: worth what it holds times the market price, so it takes buys and sells only. An
+/// Investment Account is one of two kinds by it: false = the user updates its value, true = it holds
+/// stocks and funds, each bought with its symbol, quantity, price and the total paid.
 /// Always true for Precious Metal, the user's choice for Investment Account, false for the others;
 /// null in a request keeps what is stored.
 /// DisabledOn: null = active; a disabled account is hidden, keeps its history and takes no new transactions.

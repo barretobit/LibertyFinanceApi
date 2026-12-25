@@ -4,7 +4,8 @@ namespace LibertyFinanceApi.Dtos;
 /// A transaction of an account: deposit, withdrawal, valuation, buy or sell. Amount is signed
 /// (withdrawals and sells negative) and includes the fee. Buy and sell are metal trades, or
 /// stock and ETF trades with Symbol (a Randata symbol). Quantity is grams or shares; UnitPrice
-/// is per gram or share, in the account's currency.
+/// is per gram or share, in the account's currency. In an investment account with automatic values
+/// the API works out the fee of a trade from its Amount (see ShareTrade), whatever Fee says.
 /// </summary>
 public sealed record TransactionDto : IProfileItem
 {

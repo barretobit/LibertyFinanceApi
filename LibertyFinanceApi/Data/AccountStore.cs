@@ -1,6 +1,14 @@
+using Dapper;
 using LibertyFinanceApi.Dtos;
 
 namespace LibertyFinanceApi.Data;
+
+/// <summary>An account worth what it holds at the market price.</summary>
+public sealed record MarketAccount(string Type, string Currency)
+{
+    /// <summary>It holds stocks and funds, each with its symbol; the others hold metal.</summary>
+    public bool HoldsShares => Type == "Investment Account";
+}
 
 /// <summary>Accounts table. Portfolio and custodian must be of the same profile. Deleting an account deletes its goal allocations.</summary>
 public sealed class AccountStore(DatabaseConnectionFactory connectionFactory, TimeProvider clock)
@@ -50,8 +58,12 @@ public sealed class AccountStore(DatabaseConnectionFactory connectionFactory, Ti
         """,
         profileId, id);
 
-    /// <summary>Whether the account's value comes from the market (AutomaticValues).</summary>
-    public Task<bool> HasAutomaticValuesAsync(int profileId, int id) => AnyAsync(
-        $"SELECT 1 FROM dbo.Accounts WHERE Id = @Id AND AutomaticValues = 1 AND PortfolioId IN ({ProfileIds.Portfolios})",
-        profileId, id);
+    /// <summary>The account when its value comes from the market (AutomaticValues), else null.</summary>
+    public async Task<MarketAccount?> FindMarketAccountAsync(int profileId, int id)
+    {
+        await using var connection = ConnectionFactory.Create();
+        return await connection.QuerySingleOrDefaultAsync<MarketAccount>(
+            $"SELECT Type, Currency FROM dbo.Accounts WHERE Id = @Id AND AutomaticValues = 1 AND PortfolioId IN ({ProfileIds.Portfolios})",
+            new { ProfileId = profileId, Id = id });
+    }
 }

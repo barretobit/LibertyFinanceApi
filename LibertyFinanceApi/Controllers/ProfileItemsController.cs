@@ -31,7 +31,7 @@ public abstract class ProfileItemsController<T>(ProfileItemStore<T> store) : Con
     }
 
     [HttpPut("{id:int}")]
-    public async Task<IActionResult> Update(int profileId, int id, T item)
+    public virtual async Task<IActionResult> Update(int profileId, int id, T item)
     {
         var updated = await store.UpdateAsync(profileId, id, item);
         return updated is null ? NotFound() : Ok(updated);

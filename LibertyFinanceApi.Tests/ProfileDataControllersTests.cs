@@ -286,6 +286,85 @@ public sealed class ProfileDataControllersTests(ApiFactory factory) : IClassFixt
         await PostAsync(client, profilePath + "/transactions", new { accountId = Id(shares), type = "buy", date = "2026-02-01", amount = 1000, symbol = "NESN.SW", quantity = 10, unitPrice = 100 });
     }
 
+    // A profile with one investment account; answers the path of its transactions and the account's id.
+    private static async Task<(string TransactionsPath, string AccountPath, int PortfolioId, int AccountId)> CreateInvestmentAccountAsync(HttpClient client, bool automaticValues)
+    {
+        var profilePath = await CreateProfileAsync(client);
+        var portfolioId = Id(await PostAsync(client, profilePath + "/portfolios", new { name = "Growth" }));
+        var accountId = Id(await PostAsync(client, profilePath + "/accounts", Account(portfolioId, "Investment Account", automaticValues)));
+        return (profilePath + "/transactions", profilePath + "/accounts/" + accountId, portfolioId, accountId);
+    }
+
+    [Theory]
+    [InlineData("buy", 10, 100, 1005.5, 5.5)]
+    [InlineData("sell", 10, 100, -990, 10)]
+    [InlineData("buy", 10, 100, 1000, 0)]
+    [InlineData("buy", 3, 33.3333, 100, 0)] // a rounding of the bank is no fee
+    [InlineData("buy", 7, 142.86, 1000, 0)] // the printed price is rounded up
+    public async Task ShareTrade_FeeComesFromTheTotal(string type, decimal quantity, decimal unitPrice, decimal amount, decimal expectedFee)
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var (path, _, _, accountId) = await CreateInvestmentAccountAsync(client, automaticValues: true);
+
+        // Long before the account was added, in small letters, and with a fee that is not right.
+        var trade = await PostAsync(client, path, new { accountId, type, date = "2019-05-02", amount, symbol = " nesn.sw ", quantity, unitPrice, fee = 77 });
+
+        Assert.Equal("NESN.SW", trade.GetProperty("symbol").GetString());
+        Assert.Equal(amount, trade.GetProperty("amount").GetDecimal());
+        Assert.Equal(expectedFee, trade.GetProperty("fee").GetDecimal());
+
+        // Changed later: worked out again.
+        var changed = await client.PutAsJsonAsync(path + "/" + Id(trade), new { accountId, type = "buy", date = "2019-05-02", amount = 212, symbol = "NESN.SW", quantity = 2, unitPrice = 100 });
+        Assert.Equal(12, (await changed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("fee").GetDecimal());
+    }
+
+    [Fact]
+    public async Task ShareTrade_ThatCannotBeRight_IsRefused()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var (path, _, _, accountId) = await CreateInvestmentAccountAsync(client, automaticValues: true);
+        async Task AssertRefusedAsync(string expected, string type, decimal amount, string? symbol = "AAPL", decimal? quantity = 10, decimal? unitPrice = 100)
+        {
+            var response = await client.PostAsJsonAsync(path, new { accountId, type, date = "2026-02-01", amount, symbol, quantity, unitPrice });
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains(expected, await response.Content.ReadAsStringAsync());
+        }
+
+        await AssertRefusedAsync("symbol", "buy", 1000, symbol: null);
+        await AssertRefusedAsync("symbol", "buy", 1000, symbol: "  ");
+        await AssertRefusedAsync("less than the shares cost", "buy", 900);
+        await AssertRefusedAsync("more than the shares brought", "sell", -1100);
+        await AssertRefusedAsync("above 0", "buy", -1000);
+        await AssertRefusedAsync("above 0", "sell", 1000);
+        await AssertRefusedAsync("CK_Transactions_Trade", "buy", 1000, quantity: null);
+        await AssertRefusedAsync("CK_Transactions_Trade", "buy", 1000, unitPrice: 0);
+        await AssertRefusedAsync("too large", "buy", 1000, quantity: 1e27m, unitPrice: 1e27m);
+        Assert.Empty((await client.GetFromJsonAsync<JsonElement[]>(path))!);
+    }
+
+    [Fact]
+    public async Task AccountWithSharesOnly_CannotGetAValueByAChangeEither()
+    {
+        var client = await factory.CreateSignedInClientAsync();
+        var (path, accountPath, portfolioId, accountId) = await CreateInvestmentAccountAsync(client, automaticValues: false);
+        object Entry(string type, decimal amount) => new { accountId, type, date = "2026-02-01", amount };
+        var deposit = Id(await PostAsync(client, path, Entry("deposit", 1000)));
+        // An account whose value the user updates takes a trade as it is sent.
+        var manualTrade = await PostAsync(client, path, new { accountId, type = "buy", date = "2026-02-02", amount = 900, symbol = "AAPL", quantity = 10, unitPrice = 100, fee = 3 });
+        Assert.Equal(3, manualTrade.GetProperty("fee").GetDecimal());
+
+        await client.PutAsJsonAsync(accountPath, Account(portfolioId, "Investment Account", true));
+
+        // What was entered before stays, and can be put right.
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(path + "/" + deposit, Entry("deposit", 1100))).StatusCode);
+        // A trade cannot become a value.
+        var response = await client.PutAsJsonAsync(path + "/" + Id(manualTrade), Entry("valuation", 5000));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("buys and sells only", await response.Content.ReadAsStringAsync());
+        // One that is not there is still not found.
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(path + "/0", new { accountId, type = "buy", date = "2026-02-02", amount = 100, symbol = "AAPL", quantity = 1, unitPrice = 100 })).StatusCode);
+    }
+
     [Fact]
     public async Task AccountWithHistory_IsClosedAndOpenedAgainNotDeleted()
     {

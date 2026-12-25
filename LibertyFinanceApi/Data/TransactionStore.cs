@@ -1,3 +1,4 @@
+using Dapper;
 using LibertyFinanceApi.Dtos;
 
 namespace LibertyFinanceApi.Data;
@@ -27,4 +28,16 @@ public sealed class TransactionStore(DatabaseConnectionFactory connectionFactory
     {
         MaximumRows = 20_000,
     };
+
+    /// <summary>Whether it is a deposit, withdrawal or valuation that the account already has.</summary>
+    public async Task<bool> IsManualEntryOfAsync(int profileId, int id, int accountId)
+    {
+        await using var connection = ConnectionFactory.Create();
+        return await connection.ExecuteScalarAsync<int>(
+            $"""
+            SELECT COUNT(*) FROM dbo.Transactions
+            WHERE Id = @Id AND AccountId = @AccountId AND Type NOT IN ('buy', 'sell') AND AccountId IN ({ProfileIds.Accounts})
+            """,
+            new { ProfileId = profileId, Id = id, AccountId = accountId }) > 0;
+    }
 }
